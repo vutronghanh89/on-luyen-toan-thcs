@@ -1,5 +1,5 @@
 // Dịch vụ kết nối trực tiếp Gemini API (hỗ trợ đọc trực tiếp PDF / Ảnh bảng đáp án + tách Timestamp + Nhận xét)
-const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-flash-latest"];
 
 export function extractYouTubeId(urlOrId) {
   if (!urlOrId) return "";
@@ -70,35 +70,74 @@ export function parseTimestampsLocally(description) {
   return parsed;
 }
 
+async function discoverAvailableGeminiModels(apiKey) {
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    const data = await res.json();
+    if (!Array.isArray(data?.models)) return [];
+    return data.models
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+      .map((m) => m.name.replace(/^models\//, ""))
+      .filter((name) => /gemini/i.test(name) && !/embedding|imagen|veo|aqa|tts/i.test(name))
+      .sort((a, b) => (/flash/i.test(b) ? 1 : 0) - (/flash/i.test(a) ? 1 : 0));
+  } catch (e) {
+    return [];
+  }
+}
+
 async function callGeminiParts(apiKey, parts, jsonMode = false) {
+  let firstErr = null;
   let lastErr = null;
+  const tried = new Set();
+
+  const tryModel = async (model) => {
+    tried.add(model);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const body = {
+      contents: [{ role: "user", parts }],
+      generationConfig: {
+        temperature: 0.1,
+        ...(jsonMode ? { responseMimeType: "application/json" } : {})
+      }
+    };
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (data.error) {
+      const err = new Error(`[${model}] ${data.error.message}`);
+      if (!firstErr) firstErr = err;
+      lastErr = err;
+      return "";
+    }
+    return data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  };
+
   for (const model of GEMINI_MODELS) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const body = {
-        contents: [{ role: "user", parts }],
-        generationConfig: {
-          temperature: 0.1,
-          ...(jsonMode ? { responseMimeType: "application/json" } : {})
-        }
-      };
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      });
-      const data = await res.json();
-      if (data.error) {
-        lastErr = new Error(data.error.message);
-        continue;
-      }
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const text = await tryModel(model);
+      if (text) return text;
+    } catch (e) {
+      if (!firstErr) firstErr = e;
+      lastErr = e;
+    }
+  }
+
+  // Tự động dò danh sách model đang hoạt động trên tài khoản nếu các tên mặc định thay đổi
+  const discovered = await discoverAvailableGeminiModels(apiKey);
+  for (const model of discovered) {
+    if (tried.has(model)) continue;
+    try {
+      const text = await tryModel(model);
       if (text) return text;
     } catch (e) {
       lastErr = e;
     }
   }
-  throw lastErr || new Error("Không thể kết nối tới Gemini API.");
+
+  throw firstErr || lastErr || new Error("Không thể kết nối tới Gemini API.");
 }
 
 // 1. Dùng Gemini AI đọc trực tiếp bảng đáp án từ file PDF / Ảnh (hoặc văn bản)
