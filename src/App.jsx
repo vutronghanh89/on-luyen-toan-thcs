@@ -252,9 +252,14 @@ export default function App() {
         if (q.topic) wrongTopicsSet.add(q.topic);
       }
 
+      const subRightCount = q.part === 2
+        ? ["a", "b", "c", "d"].filter((k) => userAns && userAns[k] === q.answer[k]).length
+        : null;
+
       questionDetails.push({
         ...q,
         userAnswer: userAns || null,
+        subRightCount,
         isCorrect,
         earned
       });
@@ -2768,42 +2773,101 @@ function StudentExamWorkspace({
 
               <div className="space-y-2.5">
                 <h4 className="font-bold text-slate-900 text-sm">Chi tiết từng câu & Video chữa bài:</h4>
-                {submittedResult.questionDetails.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
-                      item.isCorrect ? "bg-emerald-50/60 border-emerald-200" : "bg-rose-50/60 border-rose-200"
-                    }`}
-                  >
-                    <div>
-                      <p className="font-bold text-slate-900">
-                        Phần {item.part} - Câu {item.num}{" "}
-                        <span className={item.isCorrect ? "text-emerald-700" : "text-rose-700"}>
-                          ({item.isCorrect ? `+${item.earned}đ` : "Sai / Chưa đúng"})
-                        </span>
-                      </p>
-                      <p className="text-slate-600 mt-0.5">
-                        Đáp án đúng:{" "}
-                        <span className="font-bold text-slate-900">
-                          {typeof item.answer === "object"
-                            ? `a:${item.answer.a === "True" ? "Đ" : "S"}, b:${item.answer.b === "True" ? "Đ" : "S"}, c:${item.answer.c === "True" ? "Đ" : "S"}, d:${item.answer.d === "True" ? "Đ" : "S"}`
-                            : item.answer}
-                        </span>
-                      </p>
-                    </div>
+                {submittedResult.questionDetails.map((item) => {
+                  const isPartialPart2 = item.part === 2 && item.earned > 0 && !item.isCorrect;
+                  const cardTone = item.isCorrect
+                    ? "bg-emerald-50/70 border-emerald-300"
+                    : isPartialPart2
+                    ? "bg-amber-50/60 border-amber-300"
+                    : "bg-rose-50/60 border-rose-200";
+                  const scoreTone = item.earned > 0 ? "text-emerald-700" : "text-rose-700";
+                  const statusLabel = item.isCorrect
+                    ? `+${item.earned}đ • Đúng hoàn toàn`
+                    : isPartialPart2
+                    ? `+${item.earned}đ • Đúng ${item.subRightCount}/4 ý`
+                    : `0đ • Sai / Chưa trả lời`;
 
-                    {exam.videoId && (
-                      <button
-                        onClick={() =>
-                          openVideoAt(`Chữa Phần ${item.part} - Câu ${item.num} (${item.topic})`, exam.videoId, item.timestampSec)
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center gap-1 shrink-0 shadow-sm"
-                      >
-                        <Play className="w-3 h-3" /> Video ({formatSeconds(item.timestampSec)})
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${cardTone}`}
+                    >
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <p className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                          <span>Phần {item.part} - Câu {item.num}</span>
+                          <span className={`px-2 py-0.5 rounded-md bg-white/80 border border-current/15 ${scoreTone}`}>
+                            {statusLabel}
+                          </span>
+                        </p>
+
+                        {item.part === 2 && typeof item.answer === "object" ? (
+                          <div className="space-y-1.5 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-slate-600 font-medium">HS đã chọn:</span>
+                              {["a", "b", "c", "d"].map((k) => {
+                                const uVal = item.userAnswer ? item.userAnswer[k] : null;
+                                const kVal = item.answer[k];
+                                const uText = uVal === "True" ? "Đ" : uVal === "False" ? "S" : "Trống";
+                                const isSubRight = uVal !== null && uVal !== undefined && uVal === kVal;
+                                return (
+                                  <span
+                                    key={k}
+                                    className={`px-2 py-0.5 rounded-md font-bold border ${
+                                      isSubRight
+                                        ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                        : "bg-rose-100 text-rose-800 border-rose-300"
+                                    }`}
+                                  >
+                                    {k}:{uText} {isSubRight ? "✓" : "✗"}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                            <p className="text-slate-600">
+                              Đáp án đúng:{" "}
+                              <span className="font-bold text-slate-900">
+                                {["a", "b", "c", "d"]
+                                  .map((k) => `${k}:${item.answer[k] === "True" ? "Đ" : "S"}`)
+                                  .join(", ")}
+                              </span>
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700">
+                            <span>
+                              HS đã chọn:{" "}
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-md font-bold border ${
+                                  item.isCorrect
+                                    ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                    : "bg-rose-100 text-rose-800 border-rose-300"
+                                }`}
+                              >
+                                {item.userAnswer !== null && String(item.userAnswer).trim() !== ""
+                                  ? `${item.userAnswer} ${item.isCorrect ? "✓" : "✗"}`
+                                  : "Chưa trả lời ✗"}
+                              </span>
+                            </span>
+                            <span>
+                              Đáp án đúng: <span className="font-bold text-slate-900">{item.answer}</span>
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {exam.videoId && (
+                        <button
+                          onClick={() =>
+                            openVideoAt(`Chữa Phần ${item.part} - Câu ${item.num} (${item.topic})`, exam.videoId, item.timestampSec)
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center gap-1 shrink-0 shadow-sm"
+                        >
+                          <Play className="w-3 h-3" /> Video ({formatSeconds(item.timestampSec)})
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : (
