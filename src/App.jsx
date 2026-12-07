@@ -463,6 +463,7 @@ export default function App() {
           {adminTab === "students" && (
             <AdminStudentsTab
               appState={appState}
+              setAppState={setAppState}
               updateStateAndSync={updateStateAndSync}
               showToast={showToast}
             />
@@ -1683,134 +1684,410 @@ function AdminTopicsTab({ appState, updateStateAndSync, showToast, openVideoAt }
   );
 }
 
-function AdminStudentsTab({ appState, updateStateAndSync, showToast }) {
-  const [fullName, setFullName] = useState("");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("123456");
-  const [studentClass, setStudentClass] = useState("9A4");
+function AdminStudentsTab({ appState, setAppState, updateStateAndSync, showToast }) {
+  const [searchTerm, setSearchTerm] = useState("");
+  const [isSyncingSheet, setIsSyncingSheet] = useState(false);
 
-  const handleAddStudent = (e) => {
-    e.preventDefault();
-    if (!fullName.trim() || !username.trim()) return;
-    if (appState.users.some((u) => u.username.toLowerCase() === username.trim().toLowerCase())) {
-      showToast("Tên đăng nhập đã tồn tại!", "error");
-      return;
+  // Modal Thêm / Cập nhật Học Sinh
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingStudent, setEditingStudent] = useState(null);
+  const [formUsername, setFormUsername] = useState("");
+  const [formPassword, setFormPassword] = useState("");
+  const [formFullName, setFormFullName] = useState("");
+  const [formClass, setFormClass] = useState("9A4");
+  const [formSchool, setFormSchool] = useState(appState.settings.schoolName || "THCS Chấn Hưng");
+  const [formPhone, setFormPhone] = useState("");
+  const [formEmail, setFormEmail] = useState("");
+
+  const generateRandomPassword = () => {
+    const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+    let pass = "";
+    for (let i = 0; i < 6; i++) {
+      pass += chars.charAt(Math.floor(Math.random() * chars.length));
     }
-    const newStu = {
-      id: "STU_" + Date.now(),
-      username: username.trim(),
-      password: password.trim() || "123456",
-      role: "STUDENT",
-      fullName: fullName.trim(),
-      studentClass: studentClass.trim() || "9A4",
-      school: appState.settings.schoolName,
-      email: "",
-      phone: "",
-      status: "Hoạt động",
-      createdAt: new Date().toLocaleString("vi-VN"),
-      lastLoginAt: "Chưa đăng nhập",
-      totalTimeMinutes: 0,
-      exercisesCompleted: 0,
-      examsCompleted: 0
-    };
-    updateStateAndSync((prev) => ({ ...prev, users: [...prev.users, newStu] }));
-    setFullName("");
-    setUsername("");
-    showToast(`Đã cấp tài khoản cho học sinh ${newStu.fullName}!`);
+    return pass;
   };
 
-  return (
-    <div className="space-y-6">
-      <form onSubmit={handleAddStudent} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm grid md:grid-cols-5 gap-3 items-end">
-        <div className="md:col-span-2">
-          <label className="block text-xs font-bold text-slate-700 mb-1">Họ và tên học sinh *</label>
-          <input
-            type="text"
-            required
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            placeholder="VD: Trần Minh Anh"
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">Tên đăng nhập *</label>
-          <input
-            type="text"
-            required
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="VD: minhanh9a4"
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">Lớp</label>
-          <input
-            type="text"
-            value={studentClass}
-            onChange={(e) => setStudentClass(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-          />
-        </div>
-        <button type="submit" className="py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm">
-          + Cấp tài khoản
-        </button>
-      </form>
+  const openAddModal = () => {
+    setEditingStudent(null);
+    const nextNum = appState.users.filter((u) => u.role === "STUDENT").length + 1;
+    setFormUsername(`hocsinh${String(nextNum).padStart(2, "0")}`);
+    setFormPassword(generateRandomPassword());
+    setFormFullName("");
+    setFormClass("9A4");
+    setFormSchool(appState.settings.schoolName || "THCS Chấn Hưng");
+    setFormPhone("");
+    setFormEmail("");
+    setModalOpen(true);
+  };
 
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+  const openEditModal = (stu) => {
+    setEditingStudent(stu);
+    setFormUsername(stu.username || "");
+    setFormPassword(stu.password || "");
+    setFormFullName(stu.fullName || "");
+    setFormClass(stu.studentClass || "9A4");
+    setFormSchool(stu.school || appState.settings.schoolName || "THCS Chấn Hưng");
+    setFormPhone(stu.phone || "");
+    setFormEmail(stu.email || "");
+    setModalOpen(true);
+  };
+
+  const handleSaveStudent = (e) => {
+    e.preventDefault();
+    const cleanUser = formUsername.trim();
+    const cleanPass = formPassword.trim();
+    const cleanName = formFullName.trim();
+
+    if (!cleanUser || !cleanPass || !cleanName) {
+      showToast("Vui lòng nhập đầy đủ User (*), Pass (*) và Họ tên (*)!", "error");
+      return;
+    }
+
+    const isDuplicate = appState.users.some(
+      (u) =>
+        u.username.trim().toLowerCase() === cleanUser.toLowerCase() &&
+        (!editingStudent || u.id !== editingStudent.id)
+    );
+    if (isDuplicate) {
+      showToast(`Tên đăng nhập "${cleanUser}" đã tồn tại!`, "error");
+      return;
+    }
+
+    if (editingStudent) {
+      updateStateAndSync((prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === editingStudent.id
+            ? {
+                ...u,
+                username: cleanUser,
+                password: cleanPass,
+                fullName: cleanName,
+                studentClass: formClass.trim() || "9A4",
+                school: formSchool.trim() || prev.settings.schoolName || "THCS Chấn Hưng",
+                phone: formPhone.trim(),
+                email: formEmail.trim()
+              }
+            : u
+        )
+      }));
+      showToast(`Đã cập nhật tài khoản "${cleanUser}" và lưu vào Google Sheets!`);
+    } else {
+      const newStu = {
+        id: "STU_" + Date.now(),
+        username: cleanUser,
+        password: cleanPass,
+        role: "STUDENT",
+        fullName: cleanName,
+        studentClass: formClass.trim() || "9A4",
+        school: formSchool.trim() || appState.settings.schoolName || "THCS Chấn Hưng",
+        email: formEmail.trim(),
+        phone: formPhone.trim(),
+        status: "Hoạt động",
+        createdAt: new Date().toLocaleString("vi-VN"),
+        lastLoginAt: "Chưa đăng nhập",
+        totalTimeMinutes: 0,
+        exercisesCompleted: 0,
+        examsCompleted: 0
+      };
+      updateStateAndSync((prev) => ({ ...prev, users: [...prev.users, newStu] }));
+      showToast(`Đã thêm học sinh ${newStu.fullName} (Pass: ${newStu.password}) và lưu vào Google Sheets!`);
+    }
+
+    setModalOpen(false);
+    setEditingStudent(null);
+  };
+
+  const handleToggleLock = (stu) => {
+    const nextStatus = stu.status === "Hoạt động" ? "Tạm khóa" : "Hoạt động";
+    updateStateAndSync((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.id === stu.id ? { ...u, status: nextStatus } : u))
+    }));
+    showToast(`Đã chuyển tài khoản "${stu.username}" sang trạng thái ${nextStatus} và đồng bộ Google Sheets!`);
+  };
+
+  const handleDeleteStudent = (stu) => {
+    if (!window.confirm(`Thầy có chắc chắn muốn xóa tài khoản "${stu.username}" (${stu.fullName}) không?`)) {
+      return;
+    }
+    updateStateAndSync((prev) => ({
+      ...prev,
+      users: prev.users.filter((u) => u.id !== stu.id)
+    }));
+    showToast(`Đã xóa tài khoản "${stu.username}" và cập nhật lên Google Sheets!`);
+  };
+
+  const handleSyncUsersFromSheet = async () => {
+    if (!appState.settings.gasApiUrl) {
+      showToast("Chưa cấu hình URL Google Apps Script Web App trong mục Tổng quan & API!", "error");
+      return;
+    }
+    setIsSyncingSheet(true);
+    const res = await syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE");
+    setIsSyncingSheet(false);
+    if (res && res.success && res.data && Array.isArray(res.data.users)) {
+      setAppState((prev) => ({
+        ...prev,
+        users: res.data.users
+      }));
+      showToast("Đã đồng bộ danh sách tài khoản từ tab TaiKhoanHocSinh trên Google Sheets!");
+    } else {
+      showToast("Không tải được dữ liệu từ Google Sheets. Hãy kiểm tra lại URL Apps Script!", "error");
+    }
+  };
+
+  const filteredStudents = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return appState.users
+      .filter((u) => u.role === "STUDENT")
+      .filter(
+        (u) =>
+          !q ||
+          (u.username || "").toLowerCase().includes(q) ||
+          (u.fullName || "").toLowerCase().includes(q) ||
+          (u.studentClass || "").toLowerCase().includes(q)
+      );
+  }, [appState.users, searchTerm]);
+
+  return (
+    <div className="space-y-4">
+      {/* Thanh tiêu đề & nút Thêm Học sinh giống mẫu */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">Quản lý Học sinh</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Tự động lưu và đồng bộ hai chiều với tab <span className="font-semibold text-emerald-700">TaiKhoanHocSinh</span> trong Google Sheets
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Tìm user, họ tên, lớp..."
+              className="pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-sm w-52 focus:outline-none focus:border-blue-500"
+            />
+          </div>
+          {appState.settings.gasApiUrl && (
+            <button
+              type="button"
+              onClick={handleSyncUsersFromSheet}
+              disabled={isSyncingSheet}
+              className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold rounded-lg text-sm flex items-center gap-1.5 shadow-sm"
+            >
+              <RefreshCw className={`w-4 h-4 text-emerald-600 ${isSyncingSheet ? "animate-spin" : ""}`} />
+              {isSyncingSheet ? "Đang đồng bộ..." : "Tải từ Sheets"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-sm flex items-center gap-1.5 shadow-sm transition"
+          >
+            <Plus className="w-4 h-4" />
+            Thêm Học sinh
+          </button>
+        </div>
+      </div>
+
+      {/* Bảng danh sách tài khoản học sinh */}
+      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-sm">
         <table className="w-full text-sm text-left">
-          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+          <thead className="bg-slate-50/80 border-b border-slate-200 text-slate-800 font-bold">
             <tr>
-              <th className="p-3.5">Họ tên</th>
-              <th className="p-3.5">Tài khoản / Mật khẩu</th>
-              <th className="p-3.5">Lớp</th>
-              <th className="p-3.5">Số đề đã thi</th>
-              <th className="p-3.5">Trạng thái</th>
-              <th className="p-3.5 text-right">Thao tác</th>
+              <th className="py-3.5 px-4">Username</th>
+              <th className="py-3.5 px-4">Họ Tên</th>
+              <th className="py-3.5 px-4">Lớp - Trường</th>
+              <th className="py-3.5 px-4">Mật khẩu</th>
+              <th className="py-3.5 px-4">Trạng thái</th>
+              <th className="py-3.5 px-4">Thao tác</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {appState.users
-              .filter((u) => u.role === "STUDENT")
-              .map((stu) => (
-                <tr key={stu.id} className="hover:bg-slate-50">
-                  <td className="p-3.5 font-semibold text-slate-900">{stu.fullName}</td>
-                  <td className="p-3.5 font-mono text-xs text-slate-700">
-                    {stu.username} / <span className="text-emerald-700 font-bold">{stu.password}</span>
+            {filteredStudents.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="p-8 text-center text-slate-500">
+                  Chưa có tài khoản học sinh nào phù hợp. Bấm <span className="font-semibold text-blue-600">+ Thêm Học sinh</span> để tạo mới.
+                </td>
+              </tr>
+            ) : (
+              filteredStudents.map((stu) => (
+                <tr key={stu.id} className="hover:bg-slate-50/80 transition">
+                  <td className="py-3.5 px-4 font-bold text-slate-900">{stu.username}</td>
+                  <td className="py-3.5 px-4 text-slate-800">{stu.fullName}</td>
+                  <td className="py-3.5 px-4 text-slate-700">
+                    {stu.studentClass || "9A4"} - {stu.school || appState.settings.schoolName || "THCS Chấn Hưng"}
                   </td>
-                  <td className="p-3.5">{stu.studentClass}</td>
-                  <td className="p-3.5 font-semibold">{stu.examsCompleted || 0} đề</td>
-                  <td className="p-3.5">
+                  <td className="py-3.5 px-4 font-mono text-slate-800">{stu.password}</td>
+                  <td className="py-3.5 px-4">
                     <span
-                      className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                        stu.status === "Hoạt động" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                      className={`inline-block px-2.5 py-0.5 rounded text-xs font-bold text-white ${
+                        stu.status === "Hoạt động" ? "bg-emerald-600" : "bg-slate-500"
                       }`}
                     >
                       {stu.status}
                     </span>
                   </td>
-                  <td className="p-3.5 text-right space-x-2">
-                    <button
-                      onClick={() => {
-                        updateStateAndSync((prev) => ({
-                          ...prev,
-                          users: prev.users.map((u) =>
-                            u.id === stu.id ? { ...u, status: u.status === "Hoạt động" ? "Tạm khóa" : "Hoạt động" } : u
-                          )
-                        }));
-                        showToast("Đã cập nhật trạng thái tài khoản!");
-                      }}
-                      className="text-xs font-semibold text-amber-700 hover:underline"
-                    >
-                      {stu.status === "Hoạt động" ? "Khóa" : "Mở khóa"}
-                    </button>
+                  <td className="py-3.5 px-4">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(stu)}
+                        className="px-2.5 py-1 rounded border border-blue-500 text-blue-600 hover:bg-blue-50 text-xs font-semibold transition"
+                      >
+                        Sửa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleLock(stu)}
+                        className={`px-2.5 py-1 rounded text-xs font-semibold transition ${
+                          stu.status === "Hoạt động"
+                            ? "bg-amber-400 hover:bg-amber-500 text-slate-900"
+                            : "bg-emerald-500 hover:bg-emerald-600 text-white"
+                        }`}
+                      >
+                        {stu.status === "Hoạt động" ? "Khóa" : "Mở khóa"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteStudent(stu)}
+                        className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition"
+                      >
+                        Xóa
+                      </button>
+                    </div>
                   </td>
                 </tr>
-              ))}
+              ))
+            )}
           </tbody>
         </table>
       </div>
+
+      {/* Modal Thêm / Cập nhật Học Sinh */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-900">
+                {editingStudent ? "Cập nhật Học Sinh" : "Thêm Học Sinh"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveStudent} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1">User (*)</label>
+                  <input
+                    type="text"
+                    required
+                    value={formUsername}
+                    onChange={(e) => setFormUsername(e.target.value)}
+                    placeholder="VD: hocsinh01"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-sm font-medium text-slate-800">Pass (*)</label>
+                    <button
+                      type="button"
+                      onClick={() => setFormPassword(generateRandomPassword())}
+                      className="text-[11px] font-semibold text-blue-600 hover:underline"
+                    >
+                      Tạo ngẫu nhiên
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={formPassword}
+                    onChange={(e) => setFormPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-800 mb-1">Họ tên (*)</label>
+                <input
+                  type="text"
+                  required
+                  value={formFullName}
+                  onChange={(e) => setFormFullName(e.target.value)}
+                  placeholder="VD: Nguyễn Văn B"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1">Lớp</label>
+                  <input
+                    type="text"
+                    value={formClass}
+                    onChange={(e) => setFormClass(e.target.value)}
+                    placeholder="VD: 9A4"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1">Trường</label>
+                  <input
+                    type="text"
+                    value={formSchool}
+                    onChange={(e) => setFormSchool(e.target.value)}
+                    placeholder="VD: THCS Chấn Hưng"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1">SĐT</label>
+                  <input
+                    type="text"
+                    value={formPhone}
+                    onChange={(e) => setFormPhone(e.target.value)}
+                    placeholder="Số điện thoại"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-800 mb-1">Email</label>
+                  <input
+                    type="email"
+                    value={formEmail}
+                    onChange={(e) => setFormEmail(e.target.value)}
+                    placeholder="Email (nếu có)"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-lg text-sm shadow-sm transition mt-2"
+              >
+                Lưu
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
