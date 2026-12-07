@@ -188,3 +188,87 @@ export async function updateExamFilesInGoogleDrive(gasUrl, examMeta, fileDeObj, 
   }
   return data;
 }
+
+// Tải tài liệu Chuyên đề (.PDF / .DOCX) lên Google Drive & ghi vào tab ChuyenDe trên Google Sheet
+export async function uploadTopicFileToGoogleDrive(gasUrl, topicMeta, fileTaiLieuObj) {
+  if (!gasUrl || !gasUrl.trim()) {
+    throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
+  }
+
+  let filePayload = null;
+  if (fileTaiLieuObj) {
+    filePayload = {
+      name: fileTaiLieuObj.name,
+      mimeType: fileTaiLieuObj.type || "application/pdf",
+      base64: await fileToBase64(fileTaiLieuObj)
+    };
+  }
+
+  const data = await postJsonToGasWithTimeout(
+    gasUrl,
+    {
+      action: "UPLOAD_TOPIC_TO_DRIVE_AND_SHEET",
+      payload: {
+        ...topicMeta,
+        fileTaiLieu: filePayload
+      }
+    },
+    60000
+  );
+
+  if (!data || !data.success) {
+    throw new Error(data?.error || data?.message || "Lỗi tải tài liệu chuyên đề lên Google Drive!");
+  }
+  return data;
+}
+
+// Cập nhật Chuyên đề: Ghi đè thông tin & thay thế file tài liệu cũ trên Drive (đưa file cũ vào Thùng rác)
+export async function updateTopicInGoogleDrive(gasUrl, topicMeta, fileTaiLieuObj) {
+  if (!gasUrl || !gasUrl.trim()) {
+    throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
+  }
+
+  let filePayload = null;
+  if (fileTaiLieuObj) {
+    filePayload = {
+      name: fileTaiLieuObj.name,
+      mimeType: fileTaiLieuObj.type || "application/pdf",
+      base64: await fileToBase64(fileTaiLieuObj)
+    };
+  }
+
+  const data = await postJsonToGasWithTimeout(
+    gasUrl,
+    {
+      action: "UPDATE_TOPIC_IN_DRIVE_AND_SHEET",
+      payload: {
+        ...topicMeta,
+        fileTaiLieu: filePayload
+      }
+    },
+    60000
+  );
+
+  if (!data || !data.success) {
+    throw new Error(data?.error || data?.message || "Lỗi cập nhật chuyên đề trên Google Drive & Sheets!");
+  }
+  return data;
+}
+
+// Xóa Chuyên đề khỏi tab ChuyenDe & đưa thư mục/file tài liệu vào Thùng rác Drive
+export async function deleteTopicFromGoogleDrive(gasUrl, topicMeta) {
+  if (!gasUrl || !gasUrl.trim()) return null;
+  try {
+    return await postJsonToGasWithTimeout(
+      gasUrl,
+      {
+        action: "DELETE_TOPIC_FROM_DRIVE_AND_SHEET",
+        payload: topicMeta
+      },
+      30000
+    );
+  } catch (e) {
+    console.warn("Xóa chuyên đề trên Drive/Sheet:", e);
+    return null;
+  }
+}

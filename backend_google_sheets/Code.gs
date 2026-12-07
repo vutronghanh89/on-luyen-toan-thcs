@@ -280,6 +280,127 @@ function enrichExamsFromSheetsIfPresent(ss, exams) {
   });
 }
 
+
+// =========================================================================
+// QUẢN LÝ TAB CHUYÊN ĐỀ (ChuyenDe) & TẢI TÀI LIỆU LÊN GOOGLE DRIVE
+// =========================================================================
+function normalizeDrivePreviewUrlGas(urlOrId) {
+  if (!urlOrId) return "";
+  const s = String(urlOrId).trim();
+  const m = s.match(/\/d\/([a-zA-Z0-9_-]{15,})/) || s.match(/id=([a-zA-Z0-9_-]{15,})/);
+  const fileId = m ? m[1] : (/^[a-zA-Z0-9_-]{20,}$/.test(s) ? s : "");
+  if (fileId) {
+    return "https://drive.google.com/file/d/" + fileId + "/preview";
+  }
+  return s;
+}
+
+function getOrCreateTopicsParentFolder(rootFolder) {
+  const folderName = "ChuyenDe - TaiLieu";
+  const iter = rootFolder.getFoldersByName(folderName);
+  while (iter.hasNext()) {
+    const f = iter.next();
+    if (!f.isTrashed()) return f;
+  }
+  const created = rootFolder.createFolder(folderName);
+  created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return created;
+}
+
+function findTopicFolderByCode(topicsParentFolder, folderUrl, maCD) {
+  const folderIdMatch = String(folderUrl || "").match(/[-\w]{25,}/);
+  if (folderIdMatch) {
+    try {
+      const f = DriveApp.getFolderById(folderIdMatch[0]);
+      if (f && !f.isTrashed()) return f;
+    } catch (e) {}
+  }
+  if (maCD) {
+    const prefix = maCD + " - ";
+    const folders = topicsParentFolder.getFolders();
+    while (folders.hasNext()) {
+      const sub = folders.next();
+      if (sub.getName().indexOf(prefix) === 0 && !sub.isTrashed()) {
+        return sub;
+      }
+    }
+  }
+  return null;
+}
+
+function syncTopicsSheetFromArray(ss, topics) {
+  if (!Array.isArray(topics)) return;
+  const headers = [
+    "MaCD", "TenChuyenDe", "MoTa", "LinkVideo_Youtube",
+    "LinkTaiLieu_Drive", "ThuMucDrive_URL", "TenFileTaiLieu",
+    "NgayTao", "TrangThai"
+  ];
+  const sheet = ensureSheetWithHeaders(ss, "ChuyenDe", headers);
+  const maxRows = Math.max(sheet.getLastRow(), 2);
+  if (maxRows > 1) {
+    sheet.getRange(2, 1, maxRows - 1, headers.length).clearContent();
+  }
+  if (topics.length === 0) return;
+
+  const rows = topics.map(function(t, idx) {
+    const driveUrl = normalizeDrivePreviewUrlGas(t.driveLink || "");
+    return [
+      t.maCD || ("CD_" + (idx + 1) + "_" + new Date().getTime()),
+      t.title || "",
+      t.description || "",
+      t.videoUrl || "",
+      driveUrl,
+      t.driveFolderUrl || "",
+      t.fileName || "",
+      t.createdAt || new Date().toLocaleDateString("vi-VN"),
+      t.status || "Đang hiển thị"
+    ];
+  });
+  sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
+function readTopicsFromSheetIfExists(ss, fallbackTopics) {
+  const sheet = ss.getSheetByName("ChuyenDe");
+  if (!sheet || sheet.getLastRow() < 2) return fallbackTopics || [];
+  const numCols = Math.min(9, Math.max(5, sheet.getLastColumn()));
+  const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, numCols).getDisplayValues();
+  const existingMap = {};
+  (fallbackTopics || []).forEach(function(t) {
+    if (t.maCD) existingMap[String(t.maCD).trim()] = t;
+  });
+
+  const parsedTopics = [];
+  for (let i = 0; i < data.length; i++) {
+    const r = data[i];
+    const maCD = String(r[0] || "").trim() || ("CD_SHEET_" + (i + 1));
+    const title = String(r[1] || "").trim();
+    if (!title) continue;
+    const prev = existingMap[maCD] || {};
+    const moTa = String(r[2] || "").trim();
+    const videoUrl = String(r[3] || "").trim();
+    const rawDriveLink = String(r[4] || "").trim();
+    const normalizedDrive = normalizeDrivePreviewUrlGas(rawDriveLink);
+    const folderUrl = numCols >= 6 ? String(r[5] || "").trim() : (prev.driveFolderUrl || "");
+    const fileName = numCols >= 7 ? String(r[6] || "").trim() : (prev.fileName || "");
+    const createdAt = numCols >= 8 ? String(r[7] || "").trim() : (prev.createdAt || "");
+    const status = numCols >= 9 ? String(r[8] || "").trim() : (prev.status || "Đang hiển thị");
+
+    parsedTopics.push({
+      maCD: maCD,
+      title: title,
+      description: moTa,
+      videoUrl: videoUrl,
+      driveLink: normalizedDrive,
+      driveFolderUrl: folderUrl || prev.driveFolderUrl || "",
+      fileName: fileName || prev.fileName || "",
+      createdAt: createdAt || prev.createdAt || "",
+      status: status || prev.status || "Đang hiển thị",
+      hasFile: Boolean(normalizedDrive)
+    });
+  }
+  return parsedTopics;
+}
+
 function readAppStateFromSheet(ss) {
   const sheet = ss.getSheetByName("AppStateJSON") || ss.insertSheet("AppStateJSON");
   const lastRow = Math.max(1, sheet.getLastRow());
@@ -292,6 +413,7 @@ function readAppStateFromSheet(ss) {
   if (state) {
     state.users = readUsersFromSheetIfExists(ss, state.users);
     state.exams = enrichExamsFromSheetsIfPresent(ss, state.exams);
+    state.topics = readTopicsFromSheetIfExists(ss, state.topics);
   }
   return state;
 }
@@ -315,6 +437,9 @@ function writeAppStateToSheet(ss, payload) {
   }
   if (payload && Array.isArray(payload.results)) {
     syncResultsSheetFromArray(ss, payload.results);
+  }
+  if (payload && Array.isArray(payload.topics)) {
+    syncTopicsSheetFromArray(ss, payload.topics);
   }
 }
 
@@ -582,6 +707,178 @@ function doPost(e) {
         trashedCount: trashLog.count,
         trashWarning: trashLog.errors.length > 0 ? trashLog.errors.join("; ") : ""
       })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 1c. Thêm Chuyên đề mới: Tải tài liệu (.PDF / .DOCX) lên Google Drive & ghi vào tab ChuyenDe
+    if (action === "UPLOAD_TOPIC_TO_DRIVE_AND_SHEET") {
+      const rootFolder = getOrCreateRootFolder(payload.driveRootFolderId || ROOT_DRIVE_FOLDER_ID);
+      const topicsParent = getOrCreateTopicsParentFolder(rootFolder);
+      const maCD = String(payload.maCD || ("CD" + new Date().getTime())).trim();
+      const title = String(payload.title || "ChuyenDe").trim();
+      const description = String(payload.description || "").trim();
+      const videoUrl = String(payload.videoUrl || "").trim();
+      const createdAt = payload.createdAt || new Date().toLocaleDateString("vi-VN");
+
+      let driveLink = normalizeDrivePreviewUrlGas(payload.driveLink || "");
+      let folderUrl = "";
+      let fileName = String(payload.fileName || "").trim();
+
+      if (payload.fileTaiLieu && payload.fileTaiLieu.base64) {
+        const topicFolder = topicsParent.createFolder(maCD + " - " + title);
+        topicFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        folderUrl = topicFolder.getUrl();
+        fileName = payload.fileTaiLieu.name || ("TaiLieu_" + maCD + ".pdf");
+        const savedInfo = saveUploadedFileAsPdfOnDrive(payload.fileTaiLieu, topicFolder, "ChuyenDe_" + maCD);
+        driveLink = savedInfo.previewUrl;
+      }
+
+      const sheetCD = ensureSheetWithHeaders(ss, "ChuyenDe", [
+        "MaCD", "TenChuyenDe", "MoTa", "LinkVideo_Youtube",
+        "LinkTaiLieu_Drive", "ThuMucDrive_URL", "TenFileTaiLieu",
+        "NgayTao", "TrangThai"
+      ]);
+
+      sheetCD.appendRow([
+        maCD,
+        title,
+        description,
+        videoUrl,
+        driveLink,
+        folderUrl,
+        fileName,
+        createdAt,
+        "Đang hiển thị"
+      ]);
+
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        maCD: maCD,
+        driveLink: driveLink,
+        driveFolderUrl: folderUrl,
+        fileName: fileName,
+        createdAt: createdAt
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 1d. Cập nhật Chuyên đề: Ghi đè thông tin & thay thế file tài liệu cũ trên Drive (đưa file cũ vào Thùng rác)
+    if (action === "UPDATE_TOPIC_IN_DRIVE_AND_SHEET") {
+      const maCD = String(payload.maCD || "").trim();
+      if (!maCD) throw new Error("Thiếu mã chuyên đề cần cập nhật!");
+
+      const rootFolder = getOrCreateRootFolder(payload.driveRootFolderId || ROOT_DRIVE_FOLDER_ID);
+      const topicsParent = getOrCreateTopicsParentFolder(rootFolder);
+      const title = String(payload.title || "").trim();
+      const description = String(payload.description || "").trim();
+      const videoUrl = String(payload.videoUrl || "").trim();
+
+      const oldDriveUrl = String(payload.oldDriveLink || payload.driveLink || "").trim();
+      const oldFileId = extractDriveFileIdFromUrl(oldDriveUrl);
+      let driveLink = normalizeDrivePreviewUrlGas(payload.driveLink || oldDriveUrl);
+      let folderUrl = String(payload.driveFolderUrl || "").trim();
+      let fileName = String(payload.fileName || "").trim();
+
+      if (payload.fileTaiLieu && payload.fileTaiLieu.base64) {
+        let topicFolder = findTopicFolderByCode(topicsParent, folderUrl, maCD);
+        if (!topicFolder) {
+          topicFolder = topicsParent.createFolder(maCD + " - " + (title || "ChuyenDe"));
+          topicFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        } else if (title) {
+          try { topicFolder.setName(maCD + " - " + title); } catch (e) {}
+        }
+        folderUrl = topicFolder.getUrl();
+        fileName = payload.fileTaiLieu.name || ("TaiLieu_" + maCD + ".pdf");
+
+        const savedInfo = saveUploadedFileAsPdfOnDrive(payload.fileTaiLieu, topicFolder, "ChuyenDe_" + maCD);
+        driveLink = savedInfo.previewUrl;
+
+        const keepIds = [savedInfo.fileId];
+        if (savedInfo.docxFileId) keepIds.push(savedInfo.docxFileId);
+        if (oldFileId && keepIds.indexOf(oldFileId) === -1) {
+          trashDriveFileByIdSafe(oldFileId, null);
+        }
+        const filesIter = topicFolder.getFiles();
+        while (filesIter.hasNext()) {
+          const f = filesIter.next();
+          if (keepIds.indexOf(f.getId()) === -1 && !f.isTrashed()) {
+            try { f.setTrashed(true); } catch (e) {}
+          }
+        }
+      }
+
+      const sheetCD = ensureSheetWithHeaders(ss, "ChuyenDe", [
+        "MaCD", "TenChuyenDe", "MoTa", "LinkVideo_Youtube",
+        "LinkTaiLieu_Drive", "ThuMucDrive_URL", "TenFileTaiLieu",
+        "NgayTao", "TrangThai"
+      ]);
+      const lastRow = sheetCD.getLastRow();
+      let foundRow = -1;
+      if (lastRow >= 2) {
+        const ids = sheetCD.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+        for (let i = 0; i < ids.length; i++) {
+          if (String(ids[i][0]).trim() === maCD) {
+            foundRow = i + 2;
+            break;
+          }
+        }
+      }
+
+      if (foundRow > 0) {
+        if (title) sheetCD.getRange(foundRow, 2).setValue(title);
+        sheetCD.getRange(foundRow, 3).setValue(description);
+        sheetCD.getRange(foundRow, 4).setValue(videoUrl);
+        sheetCD.getRange(foundRow, 5).setValue(driveLink);
+        if (folderUrl) sheetCD.getRange(foundRow, 6).setValue(folderUrl);
+        if (fileName) sheetCD.getRange(foundRow, 7).setValue(fileName);
+        sheetCD.getRange(foundRow, 9).setValue("Đang hiển thị");
+      } else {
+        sheetCD.appendRow([
+          maCD,
+          title,
+          description,
+          videoUrl,
+          driveLink,
+          folderUrl,
+          fileName,
+          payload.createdAt || new Date().toLocaleDateString("vi-VN"),
+          "Đang hiển thị"
+        ]);
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        maCD: maCD,
+        driveLink: driveLink,
+        driveFolderUrl: folderUrl,
+        fileName: fileName
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 1e. Xóa Chuyên đề: Xóa dòng khỏi tab ChuyenDe & đưa thư mục/file tài liệu vào Thùng rác Drive
+    if (action === "DELETE_TOPIC_FROM_DRIVE_AND_SHEET") {
+      const maCD = String(payload.maCD || "").trim();
+      const rootFolder = getOrCreateRootFolder(payload.driveRootFolderId || ROOT_DRIVE_FOLDER_ID);
+      const topicsParent = getOrCreateTopicsParentFolder(rootFolder);
+      const topicFolder = findTopicFolderByCode(topicsParent, payload.driveFolderUrl, maCD);
+      if (topicFolder) {
+        try { topicFolder.setTrashed(true); } catch (e) {}
+      } else if (payload.driveLink) {
+        const fid = extractDriveFileIdFromUrl(payload.driveLink);
+        if (fid) trashDriveFileByIdSafe(fid, null);
+      }
+
+      const sheetCD = ss.getSheetByName("ChuyenDe");
+      if (sheetCD && maCD && sheetCD.getLastRow() >= 2) {
+        const lastRow = sheetCD.getLastRow();
+        const ids = sheetCD.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+        for (let i = ids.length - 1; i >= 0; i--) {
+          if (String(ids[i][0]).trim() === maCD) {
+            sheetCD.deleteRow(i + 2);
+          }
+        }
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
     }
 
     // 2. Chuyển đổi file DOCX sang PDF Base64 để Gemini AI đọc bảng đáp án
