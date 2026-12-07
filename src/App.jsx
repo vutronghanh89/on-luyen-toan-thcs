@@ -977,6 +977,8 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
       let finalPdfDeUrl = editingExam.pdfDeDriveId || "";
       let finalPdfDapAnUrl = editingExam.pdfDapAnDriveId || "";
       let finalFolderUrl = editingExam.driveFolderUrl || "";
+      let trashedCount = 0;
+      let trashWarning = "";
 
       if (appState.settings.gasApiUrl) {
         const upRes = await updateExamFilesInGoogleDrive(
@@ -1003,6 +1005,8 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
         if (upRes.pdfDePreviewUrl) finalPdfDeUrl = upRes.pdfDePreviewUrl;
         if (upRes.pdfDapAnPreviewUrl) finalPdfDapAnUrl = upRes.pdfDapAnPreviewUrl;
         if (upRes.folderUrl) finalFolderUrl = upRes.folderUrl;
+        trashedCount = Number(upRes.trashedCount) || 0;
+        trashWarning = upRes.trashWarning || "";
       } else if (editFileDeObj || editFileDapAnObj) {
         throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
       }
@@ -1027,7 +1031,15 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
       }));
 
       setEditingExam(null);
-      showToast("Đã cập nhật đề thi, thay thế file gốc trên Drive & đồng bộ Google Sheet!");
+      if (trashWarning) {
+        showToast("Đã cập nhật đề nhưng chưa chuyển được file cũ vào Thùng rác (" + trashWarning + "). Hãy chạy hàm capQuyenHeThong trong Apps Script!", "error");
+      } else if ((editFileDeObj || editFileDapAnObj) && trashedCount === 0) {
+        showToast("Đã lưu file mới nhưng Apps Script đang chạy bản cũ (chưa bật tự xóa file cũ). Hãy chọn 'Phiên bản mới' khi Triển khai lại Apps Script!", "error");
+      } else if (trashedCount > 0) {
+        showToast(`Đã cập nhật đề thi, đưa ${trashedCount} tệp cũ vào Thùng rác & đồng bộ Google Sheet!`);
+      } else {
+        showToast("Đã cập nhật đề thi & đồng bộ Google Sheet!");
+      }
     } catch (err) {
       showToast(err.message || "Lỗi cập nhật đề thi!", "error");
     } finally {
