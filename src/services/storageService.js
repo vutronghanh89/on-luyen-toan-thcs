@@ -114,3 +114,47 @@ export async function uploadExamFilesToGoogleDrive(gasUrl, examMeta, fileDeObj, 
   }
   return data;
 }
+
+// Cập nhật thông tin đề thi (tên đề, video, mốc thời gian) và tải lại file Đề / Đáp án nếu giáo viên chọn file mới
+export async function updateExamFilesInGoogleDrive(gasUrl, examMeta, fileDeObj, fileDapAnObj) {
+  if (!gasUrl || !gasUrl.trim()) {
+    throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
+  }
+
+  let fileDePayload = null;
+  if (fileDeObj) {
+    fileDePayload = {
+      name: fileDeObj.name,
+      mimeType: fileDeObj.type || "application/pdf",
+      base64: await fileToBase64(fileDeObj)
+    };
+  }
+
+  let fileDapAnPayload = null;
+  if (fileDapAnObj) {
+    fileDapAnPayload = {
+      name: fileDapAnObj.name,
+      mimeType: fileDapAnObj.type || "application/pdf",
+      base64: await fileToBase64(fileDapAnObj)
+    };
+  }
+
+  const res = await fetch(gasUrl.trim(), {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({
+      action: "UPDATE_EXAM_IN_DRIVE_AND_SHEET",
+      payload: {
+        ...examMeta,
+        fileDe: fileDePayload,
+        fileDapAn: fileDapAnPayload
+      }
+    })
+  });
+
+  const data = await res.json();
+  if (!data.success) {
+    throw new Error(data.error || data.message || "Lỗi cập nhật đề thi trên Google Drive & Sheets!");
+  }
+  return data;
+}

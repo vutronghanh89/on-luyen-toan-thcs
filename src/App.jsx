@@ -10,7 +10,8 @@ import {
   saveAppState,
   resetAppState,
   syncWithGoogleSheets,
-  uploadExamFilesToGoogleDrive
+  uploadExamFilesToGoogleDrive,
+  updateExamFilesInGoogleDrive
 } from "./services/storageService";
 import {
   extractYouTubeId,
@@ -821,6 +822,175 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
   const [countP3, setCountP3] = useState(6);
   const [questions, setQuestions] = useState([]);
 
+  // State cho Modal Cập nhật Đề thi
+  const [editingExam, setEditingExam] = useState(null);
+  const [editTenDe, setEditTenDe] = useState("");
+  const [editThoiGian, setEditThoiGian] = useState(90);
+  const [editVideoUrl, setEditVideoUrl] = useState("");
+  const [editVideoDesc, setEditVideoDesc] = useState("");
+  const [editFileDeObj, setEditFileDeObj] = useState(null);
+  const [editFileDapAnObj, setEditFileDapAnObj] = useState(null);
+  const [editReReadAI, setEditReReadAI] = useState(true);
+  const [editQuestions, setEditQuestions] = useState([]);
+  const [showEditAnswers, setShowEditAnswers] = useState(false);
+  const [isUpdatingExam, setIsUpdatingExam] = useState(false);
+  const [isEditParsingAI, setIsEditParsingAI] = useState(false);
+
+  const openEditExamModal = (exam) => {
+    setEditingExam(exam);
+    setEditTenDe(exam.tenDe || "");
+    setEditThoiGian(exam.thoiGian || 90);
+    setEditVideoUrl(exam.videoId ? `https://www.youtube.com/watch?v=${exam.videoId}` : "");
+    setEditVideoDesc(exam.videoDesc || "");
+    setEditFileDeObj(null);
+    setEditFileDapAnObj(null);
+    setEditReReadAI(true);
+    setEditQuestions(JSON.parse(JSON.stringify(exam.questions || [])));
+    setShowEditAnswers(false);
+  };
+
+  const handleEditAutoParseTimestamps = async () => {
+    if (!editVideoDesc.trim()) {
+      showToast("Vui lòng dán nội dung mô tả mốc thời gian YouTube trước!", "error");
+      return;
+    }
+    setIsEditParsingAI(true);
+    const parsed = await parseTimestampsWithAI(appState.settings.geminiApiKey, editVideoDesc);
+    setEditQuestions((prev) =>
+      prev.map((q) => {
+        const found = parsed.find((p) => p.part === q.part && p.num === q.num);
+        return found ? { ...q, timestampSec: found.timestampSec, topic: found.topic || q.topic } : q;
+      })
+    );
+    setIsEditParsingAI(false);
+    showToast(`Đã cập nhật mốc thời gian cho ${parsed.length} câu!`);
+  };
+
+  const handleUpdateExam = async (e) => {
+    e.preventDefault();
+    if (!editingExam) return;
+    if (!editTenDe.trim()) {
+      showToast("Vui lòng nhập tên đề thi!", "error");
+      return;
+    }
+
+    setIsUpdatingExam(true);
+    try {
+      let updatedQuestions = [...editQuestions];
+
+      // Nếu tải file đáp án mới và bật tự động đọc lại bằng Gemini AI
+      if (editFileDapAnObj && editReReadAI) {
+        const parsed = await extractAnswersFromFileWithAI(
+          appState.settings.geminiApiKey,
+          editFileDapAnObj,
+          appState.settings.gasApiUrl
+        );
+        const rebuilt = [];
+        parsed.part1.forEach((item, idx) => {
+          const num = Number(item.num) || idx + 1;
+          const prevQ = updatedQuestions.find((q) => q.part === 1 && q.num === num);
+          rebuilt.push({
+            id: `P1_C${num}`,
+            part: 1,
+            num,
+            topic: item.topic || prevQ?.topic || "Trắc nghiệm",
+            answer: ["A", "B", "C", "D"].includes(String(item.answer).toUpperCase()) ? String(item.answer).toUpperCase() : "A",
+            timestampSec: prevQ?.timestampSec || 0
+          });
+        });
+        parsed.part2.forEach((item, idx) => {
+          const num = Number(item.num) || idx + 1;
+          const ans = item.answer || {};
+          const prevQ = updatedQuestions.find((q) => q.part === 2 && q.num === num);
+          rebuilt.push({
+            id: `P2_C${num}`,
+            part: 2,
+            num,
+            topic: item.topic || prevQ?.topic || "Đúng / Sai",
+            answer: {
+              a: ans.a === "False" || ans.a === false ? "False" : "True",
+              b: ans.b === "False" || ans.b === false ? "False" : "True",
+              c: ans.c === "False" || ans.c === false ? "False" : "True",
+              d: ans.d === "False" || ans.d === false ? "False" : "True"
+            },
+            timestampSec: prevQ?.timestampSec || 0
+          });
+        });
+        parsed.part3.forEach((item, idx) => {
+          const num = Number(item.num) || idx + 1;
+          const prevQ = updatedQuestions.find((q) => q.part === 3 && q.num === num);
+          rebuilt.push({
+            id: `P3_C${num}`,
+            part: 3,
+            num,
+            topic: item.topic || prevQ?.topic || "Trả lời ngắn",
+            answer: String(item.answer ?? ""),
+            timestampSec: prevQ?.timestampSec || 0
+          });
+        });
+        if (rebuilt.length > 0) {
+          updatedQuestions = rebuilt;
+        }
+      }
+
+      let finalPdfDeUrl = editingExam.pdfDeDriveId || "";
+      let finalPdfDapAnUrl = editingExam.pdfDapAnDriveId || "";
+      let finalFolderUrl = editingExam.driveFolderUrl || "";
+      const newVideoId = extractYouTubeId(editVideoUrl);
+
+      if (appState.settings.gasApiUrl) {
+        const upRes = await updateExamFilesInGoogleDrive(
+          appState.settings.gasApiUrl,
+          {
+            maDe: editingExam.maDe,
+            tenDe: editTenDe.trim(),
+            chuyenDe: editingExam.chuyenDe || "Tổng hợp Ôn thi vào 10",
+            thoiGian: Number(editThoiGian) || 90,
+            videoId: newVideoId,
+            answerMode: editingExam.answerMode || "auto",
+            driveRootFolderId: appState.settings.driveRootFolderId,
+            driveFolderUrl: editingExam.driveFolderUrl || "",
+            pdfDeDriveId: finalPdfDeUrl,
+            pdfDapAnDriveId: finalPdfDapAnUrl,
+            questions: updatedQuestions
+          },
+          editFileDeObj,
+          editFileDapAnObj
+        );
+        if (upRes.pdfDePreviewUrl) finalPdfDeUrl = upRes.pdfDePreviewUrl;
+        if (upRes.pdfDapAnPreviewUrl) finalPdfDapAnUrl = upRes.pdfDapAnPreviewUrl;
+        if (upRes.folderUrl) finalFolderUrl = upRes.folderUrl;
+      } else if (editFileDeObj || editFileDapAnObj) {
+        throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
+      }
+
+      updateStateAndSync((prev) => ({
+        ...prev,
+        exams: prev.exams.map((item) =>
+          item.maDe === editingExam.maDe
+            ? {
+                ...item,
+                tenDe: editTenDe.trim(),
+                thoiGian: Number(editThoiGian) || 90,
+                videoId: newVideoId,
+                videoDesc: editVideoDesc,
+                pdfDeDriveId: finalPdfDeUrl,
+                pdfDapAnDriveId: finalPdfDapAnUrl,
+                driveFolderUrl: finalFolderUrl,
+                questions: updatedQuestions
+              }
+            : item
+        )
+      }));
+
+      setEditingExam(null);
+      showToast("Đã cập nhật đề thi và đồng bộ Google Drive + Google Sheets!");
+    } catch (err) {
+      showToast(err.message || "Lỗi cập nhật đề thi!", "error");
+    }
+    setIsUpdatingExam(false);
+  };
+
   const initQuestionsGrid = (c1 = countP1, c2 = countP2, c3 = countP3) => {
     const list = [];
     for (let i = 1; i <= c1; i++) {
@@ -1386,20 +1556,30 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
                     </span>
                   )}
                 </div>
-                <button
-                  onClick={() => {
-                    if (window.confirm(`Xóa đề "${exam.tenDe}"?`)) {
-                      updateStateAndSync((prev) => ({
-                        ...prev,
-                        exams: prev.exams.filter((x) => x.maDe !== exam.maDe)
-                      }));
-                      showToast("Đã xóa đề thi!");
-                    }
-                  }}
-                  className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openEditExamModal(exam)}
+                    className="px-2.5 py-1 rounded-lg border border-blue-500 text-blue-600 hover:bg-blue-50 text-xs font-semibold flex items-center gap-1 transition"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" /> Sửa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`Xóa đề "${exam.tenDe}"?`)) {
+                        updateStateAndSync((prev) => ({
+                          ...prev,
+                          exams: prev.exams.filter((x) => x.maDe !== exam.maDe)
+                        }));
+                        showToast("Đã xóa đề thi!");
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold flex items-center gap-1 transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Xóa
+                  </button>
+                </div>
               </div>
               <h3 className="font-bold text-slate-900">{exam.tenDe}</h3>
               <p className="text-xs text-slate-500 mt-1">
@@ -1428,8 +1608,19 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
                   <FileText className="w-3.5 h-3.5" /> Xem PDF Đề
                 </a>
               )}
+              {exam.pdfDapAnDriveId && exam.pdfDapAnDriveId !== exam.pdfDeDriveId && (
+                <a
+                  href={normalizeDrivePreviewUrl(exam.pdfDapAnDriveId)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Xem PDF Đáp án
+                </a>
+              )}
               {exam.videoId && (
                 <button
+                  type="button"
                   onClick={() => openVideoAt(exam.tenDe, exam.videoId, 0)}
                   className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold flex items-center gap-1"
                 >
@@ -1440,6 +1631,234 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
           </div>
         ))}
       </div>
+
+      {/* Modal Cập nhật Đề thi */}
+      {editingExam && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden my-6">
+            <div className="bg-blue-600 px-5 py-3.5 flex items-center justify-between text-white">
+              <div className="flex items-center gap-2 font-bold text-base">
+                <Edit3 className="w-4 h-4" />
+                <span>Cập nhật Đề thi ({editingExam.maDe})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingExam(null)}
+                className="p-1 text-white/80 hover:text-white rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateExam} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+              <div className="grid md:grid-cols-3 gap-3">
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-bold text-slate-800 mb-1">Tên đề mới *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editTenDe}
+                    onChange={(e) => setEditTenDe(e.target.value)}
+                    placeholder="VD: Toán 9 - Cuối HKI - Đề số 1"
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-bold text-slate-800 mb-1">Thời gian (phút)</label>
+                  <input
+                    type="number"
+                    value={editThoiGian}
+                    onChange={(e) => setEditThoiGian(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-800 mb-1">Link Video chữa bài (YouTube)</label>
+                <input
+                  type="text"
+                  value={editVideoUrl}
+                  onChange={(e) => setEditVideoUrl(e.target.value)}
+                  placeholder="https://youtube.com/..."
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-sm font-bold text-slate-800">Mô tả mốc thời gian (Tùy chọn)</label>
+                  <button
+                    type="button"
+                    onClick={handleEditAutoParseTimestamps}
+                    disabled={isEditParsingAI}
+                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    {isEditParsingAI ? "Đang tách mốc..." : "Tự tách Timestamp câu hỏi"}
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  value={editVideoDesc}
+                  onChange={(e) => setEditVideoDesc(e.target.value)}
+                  placeholder="Dán mô tả mốc thời gian từ YouTube (VD: 1:48 Phần I: Câu 1...)"
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="block text-sm font-bold text-slate-800">
+                  Tải lại File Đề / Đáp án (Bỏ trống nếu giữ nguyên)
+                </label>
+
+                <div className="flex flex-wrap items-center border border-slate-300 rounded-lg overflow-hidden text-sm">
+                  <span className="px-3 py-2 bg-slate-100 text-slate-700 font-medium border-r border-slate-300 min-w-[140px]">
+                    Đề bài (.docx/.pdf)
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.doc,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    onChange={(e) => setEditFileDeObj(e.target.files?.[0] || null)}
+                    className="flex-1 px-3 py-1.5 text-xs text-slate-600 file:mr-3 file:py-1 file:px-2.5 file:rounded file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-slate-50 file:text-slate-700 hover:file:bg-slate-100"
+                  />
+                </div>
+                {editFileDeObj && (
+                  <p className="text-xs text-emerald-700 font-medium">
+                    File đề mới: {editFileDeObj.name} ({Math.round(editFileDeObj.size / 1024)} KB)
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center border border-slate-300 rounded-lg overflow-hidden text-sm">
+                  <span className="px-3 py-2 bg-slate-100 text-slate-700 font-medium border-r border-slate-300 min-w-[140px]">
+                    Đáp án (.docx/.pdf)
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,application/pdf,image/*"
+                    onChange={(e) => setEditFileDapAnObj(e.target.files?.[0] || null)}
+                    className="flex-1 px-3 py-1.5 text-xs text-slate-600 file:mr-3 file:py-1 file:px-2.5 file:rounded file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-slate-50 file:text-slate-700 hover:file:bg-slate-100"
+                  />
+                </div>
+                {editFileDapAnObj && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs text-emerald-700 font-medium">
+                      File đáp án mới: {editFileDapAnObj.name} ({Math.round(editFileDapAnObj.size / 1024)} KB)
+                    </p>
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editReReadAI}
+                        onChange={(e) => setEditReReadAI(e.target.checked)}
+                        className="rounded border-slate-300 text-blue-600"
+                      />
+                      <span>Tự động dùng Gemini AI đọc lại bảng đáp án từ tệp mới này</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Tùy chọn sửa nhanh đáp án từng câu trực tiếp */}
+              <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70">
+                <button
+                  type="button"
+                  onClick={() => setShowEditAnswers(!showEditAnswers)}
+                  className="w-full flex items-center justify-between text-xs font-bold text-slate-800"
+                >
+                  <span>Chỉnh sửa trực tiếp đáp án chuẩn ({editQuestions.length} câu) — Bấm để mở/thu gọn</span>
+                  <span className="text-blue-600">{showEditAnswers ? "Thu gọn ▲" : "Mở bảng đáp án ▼"}</span>
+                </button>
+                {showEditAnswers && (
+                  <div className="grid sm:grid-cols-2 gap-2 mt-3 max-h-56 overflow-y-auto pr-1">
+                    {editQuestions.map((q, idx) => (
+                      <div key={q.id} className="p-2 rounded-lg bg-white border border-slate-200 text-xs space-y-1">
+                        <div className="flex items-center justify-between font-bold text-slate-800">
+                          <span>Phần {q.part} - Câu {q.num}</span>
+                          <span className="text-emerald-700">Mốc: {formatSeconds(q.timestampSec)}</span>
+                        </div>
+                        {q.part === 1 && (
+                          <div className="flex gap-1">
+                            {["A", "B", "C", "D"].map((opt) => (
+                              <button
+                                type="button"
+                                key={opt}
+                                onClick={() => {
+                                  const copy = [...editQuestions];
+                                  copy[idx] = { ...q, answer: opt };
+                                  setEditQuestions(copy);
+                                }}
+                                className={`flex-1 py-0.5 rounded font-bold ${
+                                  q.answer === opt ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {q.part === 2 && (
+                          <div className="grid grid-cols-4 gap-1">
+                            {["a", "b", "c", "d"].map((sub) => (
+                              <button
+                                type="button"
+                                key={sub}
+                                onClick={() => {
+                                  const copy = [...editQuestions];
+                                  copy[idx] = {
+                                    ...q,
+                                    answer: { ...q.answer, [sub]: q.answer[sub] === "True" ? "False" : "True" }
+                                  };
+                                  setEditQuestions(copy);
+                                }}
+                                className={`py-0.5 rounded font-bold ${
+                                  q.answer[sub] === "True" ? "bg-teal-600 text-white" : "bg-rose-100 text-rose-700"
+                                }`}
+                              >
+                                {sub}:{q.answer[sub] === "True" ? "Đ" : "S"}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {q.part === 3 && (
+                          <input
+                            type="text"
+                            value={q.answer}
+                            onChange={(e) => {
+                              const copy = [...editQuestions];
+                              copy[idx] = { ...q, answer: e.target.value };
+                              setEditQuestions(copy);
+                            }}
+                            className="w-full px-2 py-0.5 rounded border border-slate-200 font-bold text-emerald-700"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingExam(null)}
+                  disabled={isUpdatingExam}
+                  className="px-4 py-2 rounded-lg bg-slate-500 hover:bg-slate-600 text-white text-sm font-semibold transition"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingExam}
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold flex items-center gap-1.5 shadow-sm transition"
+                >
+                  <Save className="w-4 h-4" />
+                  {isUpdatingExam ? "Đang lưu & cập nhật Drive..." : "Lưu thay đổi"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
