@@ -44,7 +44,7 @@ export function resetAppState() {
   return INITIAL_DATA;
 }
 
-async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000) {
+async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000, keepalive = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -52,6 +52,7 @@ async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000) {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(bodyObj),
+      keepalive: Boolean(keepalive),
       signal: controller.signal
     });
     const rawText = await res.text();
@@ -76,7 +77,7 @@ async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000) {
 }
 
 // Đồng bộ trạng thái với Google Sheets qua Google Apps Script Web App
-export async function syncWithGoogleSheets(gasUrl, action, payload = null, timeoutMs = 6000) {
+export async function syncWithGoogleSheets(gasUrl, action, payload = null, timeoutMs = 6000, options = {}) {
   if (!gasUrl || !gasUrl.trim()) return null;
   const cleanUrl = gasUrl.trim();
   try {
@@ -95,7 +96,7 @@ export async function syncWithGoogleSheets(gasUrl, action, payload = null, timeo
         clearTimeout(timer);
       }
     }
-    return await postJsonToGasWithTimeout(cleanUrl, { action, payload }, 45000);
+    return await postJsonToGasWithTimeout(cleanUrl, { action, payload }, 45000, Boolean(options?.keepalive));
   } catch (e) {
     console.warn("Đồng bộ Google Sheets:", e);
     return null;

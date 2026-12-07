@@ -56,12 +56,13 @@ function findExamFolderByCode(rootFolder, folderUrl, maDe) {
   return null;
 }
 
-function syncUsersSheetFromArray(ss, users) {
+function syncUsersSheetFromArray(ss, users, results) {
   if (!Array.isArray(users)) return;
   const headers = [
     "ID", "Username", "Password", "HoTen", "VaiTro",
     "Lop", "Truong", "SDT", "Email", "TrangThai",
-    "NgayTao", "LanDangNhapCuoi", "SoDeDaThi"
+    "NgayTao", "LanDangNhapCuoi", "SoDeDaThi",
+    "ThoiGianHoatDongPhut", "SoLanDangNhap", "DiemCaoNhat"
   ];
   const sheet = ensureSheetWithHeaders(ss, "TaiKhoanHocSinh", headers);
   const maxRows = Math.max(sheet.getLastRow(), 2);
@@ -70,7 +71,22 @@ function syncUsersSheetFromArray(ss, users) {
   }
   if (users.length === 0) return;
 
+  const safeResults = Array.isArray(results) ? results : [];
   const rows = users.map(function(u) {
+    const uResults = safeResults.filter(function(r) {
+      return r.studentId === u.id || (r.studentName && u.fullName && String(r.studentName).trim().toLowerCase() === String(u.fullName).trim().toLowerCase());
+    });
+    let bestScore = "";
+    if (uResults.length > 0) {
+      let maxS = -1;
+      uResults.forEach(function(r) {
+        const sc = Number(r.totalScore) || 0;
+        if (sc > maxS) maxS = sc;
+      });
+      if (maxS >= 0) bestScore = maxS;
+    }
+    const examsDone = Math.max(uResults.length, Number(u.examsCompleted) || 0);
+
     return [
       u.id || ("STU_" + new Date().getTime()),
       u.username || "",
@@ -84,7 +100,10 @@ function syncUsersSheetFromArray(ss, users) {
       u.status || "Hoạt động",
       u.createdAt || "",
       u.lastLoginAt || "",
-      Number(u.examsCompleted) || 0
+      examsDone,
+      Number(u.totalTimeMinutes) || 0,
+      Number(u.loginCount) || 0,
+      bestScore
     ];
   });
 
@@ -94,10 +113,46 @@ function syncUsersSheetFromArray(ss, users) {
   dataRange.setValues(rows);
 }
 
+function syncResultsSheetFromArray(ss, results) {
+  if (!Array.isArray(results)) return;
+  const headers = [
+    "MaKetQua", "HoTenHocSinh", "Lop", "MaDe", "TenDe",
+    "DiemPhanI", "DiemPhanII", "DiemPhanIII", "TongDiem",
+    "SoCauDung", "TongSoCau", "ThoiGianLamPhut", "ThoiDiemNop"
+  ];
+  const sheet = ensureSheetWithHeaders(ss, "KetQuaThi", headers);
+  const maxRows = Math.max(sheet.getLastRow(), 2);
+  if (maxRows > 1) {
+    sheet.getRange(2, 1, maxRows - 1, headers.length).clearContent();
+  }
+  if (results.length === 0) return;
+
+  const rows = results.map(function(r) {
+    const totalQ = Number(r.totalQuestions) || ((Number(r.correctCount) || 0) + (Number(r.wrongCount) || 0));
+    return [
+      r.id || "",
+      r.studentName || "",
+      r.studentClass || "",
+      r.maDe || "",
+      r.tenDe || "",
+      Number(r.scoreP1) || 0,
+      Number(r.scoreP2) || 0,
+      Number(r.scoreP3) || 0,
+      Number(r.totalScore) || 0,
+      Number(r.correctCount) || 0,
+      totalQ,
+      Number(r.durationMinutes) || 0,
+      r.submittedAt || ""
+    ];
+  });
+  sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+}
+
 function readUsersFromSheetIfExists(ss, fallbackUsers) {
   const sheet = ss.getSheetByName("TaiKhoanHocSinh");
   if (!sheet || sheet.getLastRow() < 2) return fallbackUsers || [];
-  const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 13).getDisplayValues();
+  const numCols = Math.min(16, Math.max(13, sheet.getLastColumn()));
+  const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, numCols).getDisplayValues();
   const existingMap = {};
   (fallbackUsers || []).forEach(function(u) {
     if (u.username) existingMap[String(u.username).trim().toLowerCase()] = u;
@@ -109,6 +164,8 @@ function readUsersFromSheetIfExists(ss, fallbackUsers) {
     const uname = String(r[1] || "").trim();
     if (!uname) continue;
     const prev = existingMap[uname.toLowerCase()] || {};
+    const sheetMinutes = numCols >= 14 && r[13] !== "" ? Number(r[13]) : NaN;
+    const sheetLogins = numCols >= 15 && r[14] !== "" ? Number(r[14]) : NaN;
     parsedUsers.push({
       id: String(r[0] || prev.id || ("STU_" + i + "_" + new Date().getTime())).trim(),
       username: uname,
@@ -122,7 +179,9 @@ function readUsersFromSheetIfExists(ss, fallbackUsers) {
       status: String(r[9] || prev.status || "Hoạt động").trim(),
       createdAt: String(r[10] || prev.createdAt || "").trim(),
       lastLoginAt: String(r[11] || prev.lastLoginAt || "").trim(),
-      totalTimeMinutes: prev.totalTimeMinutes || 0,
+      lastActiveAt: prev.lastActiveAt || String(r[11] || "").trim(),
+      totalTimeMinutes: !isNaN(sheetMinutes) ? Math.max(sheetMinutes, Number(prev.totalTimeMinutes) || 0) : (Number(prev.totalTimeMinutes) || 0),
+      loginCount: !isNaN(sheetLogins) ? Math.max(sheetLogins, Number(prev.loginCount) || 0) : (Number(prev.loginCount) || 0),
       exercisesCompleted: prev.exercisesCompleted || 0,
       examsCompleted: Number(r[12]) || prev.examsCompleted || 0
     });
@@ -252,7 +311,10 @@ function writeAppStateToSheet(ss, payload) {
   sheet.getRange("B1").setValue("Cập nhật lần cuối: " + new Date().toLocaleString("vi-VN"));
 
   if (payload && Array.isArray(payload.users)) {
-    syncUsersSheetFromArray(ss, payload.users);
+    syncUsersSheetFromArray(ss, payload.users, payload.results);
+  }
+  if (payload && Array.isArray(payload.results)) {
+    syncResultsSheetFromArray(ss, payload.results);
   }
 }
 

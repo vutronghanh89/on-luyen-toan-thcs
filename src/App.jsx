@@ -3,7 +3,8 @@ import {
   BookOpen, CheckCircle2, Clock, FileText, GraduationCap, Key, LayoutDashboard,
   LogOut, Play, Plus, RefreshCw, Save, Search, Settings, ShieldCheck,
   Sparkles, Trash2, Trophy, Upload, UserCheck, Users, Video, X, AlertCircle,
-  ChevronRight, Award, BarChart3, FolderOpen, Edit3, Eye, CloudUpload, Bot, Hand
+  ChevronRight, ChevronDown, ChevronUp, Award, BarChart3, FolderOpen, Edit3, Eye,
+  CloudUpload, Bot, Hand, Download, ArrowUpDown, Activity, Crown
 } from "lucide-react";
 import {
   loadAppState,
@@ -31,6 +32,16 @@ function formatSeconds(sec) {
   return `${m}:${String(r).padStart(2, "0")}`;
 }
 
+function formatDurationVi(totalMinutes) {
+  const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  if (mins === 0) return "0 phút";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m} phút`;
+  if (m === 0) return `${h} giờ (${mins} phút)`;
+  return `${h}g ${m}p (${mins} phút)`;
+}
+
 export default function App() {
   const [appState, setAppState] = useState(() => loadAppState());
   const [currentUser, setCurrentUser] = useState(null);
@@ -43,6 +54,13 @@ export default function App() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const initialSyncPromiseRef = useRef(null);
   const lastSyncAtRef = useRef(0);
+  const lastInteractionRef = useRef(Date.now());
+  const sessionActiveMinutesRef = useRef(0);
+  const appStateRef = useRef(appState);
+
+  useEffect(() => {
+    appStateRef.current = appState;
+  }, [appState]);
 
   // Tab điều hướng
   const [adminTab, setAdminTab] = useState("overview");
@@ -71,6 +89,78 @@ export default function App() {
   useEffect(() => {
     saveAppState(appState);
   }, [appState]);
+
+  // Theo dõi thời gian hoạt động trực tuyến thực tế của học sinh (mỗi phút khi đang mở web & tương tác)
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== "STUDENT") return;
+
+    sessionActiveMinutesRef.current = 0;
+    lastInteractionRef.current = Date.now();
+
+    const markActive = () => {
+      lastInteractionRef.current = Date.now();
+    };
+    const events = ["mousemove", "keydown", "click", "scroll", "touchstart"];
+    events.forEach((ev) => window.addEventListener(ev, markActive, { passive: true }));
+
+    let tickCount = 0;
+    const interval = setInterval(() => {
+      const isVisible = document.visibilityState === "visible";
+      const isRecentlyActive = Date.now() - lastInteractionRef.current < 5 * 60 * 1000;
+      if (!isVisible || !isRecentlyActive) return;
+
+      tickCount += 1;
+      sessionActiveMinutesRef.current += 1;
+      const nowStr = new Date().toLocaleString("vi-VN");
+
+      setAppState((prev) => {
+        const next = {
+          ...prev,
+          users: prev.users.map((u) =>
+            u.id === currentUser.id
+              ? {
+                  ...u,
+                  totalTimeMinutes: (Number(u.totalTimeMinutes) || 0) + 1,
+                  lastActiveAt: nowStr
+                }
+              : u
+          )
+        };
+        if (tickCount % 3 === 0 && next.settings?.gasApiUrl) {
+          syncWithGoogleSheets(
+            next.settings.gasApiUrl,
+            "SAVE_STATE",
+            { ...next, settings: { ...next.settings, geminiApiKey: "" } },
+            15000,
+            { keepalive: true }
+          );
+        }
+        return next;
+      });
+    }, 60000);
+
+    const handleVisibilityFlush = () => {
+      if (document.visibilityState === "hidden") {
+        const latest = appStateRef.current;
+        if (latest?.settings?.gasApiUrl) {
+          syncWithGoogleSheets(
+            latest.settings.gasApiUrl,
+            "SAVE_STATE",
+            { ...latest, settings: { ...latest.settings, geminiApiKey: "" } },
+            15000,
+            { keepalive: true }
+          );
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityFlush);
+
+    return () => {
+      clearInterval(interval);
+      events.forEach((ev) => window.removeEventListener(ev, markActive));
+      document.removeEventListener("visibilitychange", handleVisibilityFlush);
+    };
+  }, [currentUser?.id, currentUser?.role]);
 
   // Tự động kéo dữ liệu mới nhất từ Google Sheets khi mở web (và tái sử dụng kết quả này khi bấm Đăng nhập)
   useEffect(() => {
@@ -173,11 +263,16 @@ export default function App() {
       }
       setLoginError("");
       const nowStr = new Date().toLocaleString("vi-VN");
+      const nextLoginCount = (Number(u.loginCount) || 0) + 1;
       updateStateAndSync((prev) => ({
         ...prev,
-        users: prev.users.map((item) => (item.id === u.id ? { ...item, lastLoginAt: nowStr } : item))
+        users: prev.users.map((item) =>
+          item.id === u.id
+            ? { ...item, lastLoginAt: nowStr, lastActiveAt: nowStr, loginCount: nextLoginCount }
+            : item
+        )
       }));
-      setCurrentUser({ ...u, lastLoginAt: nowStr });
+      setCurrentUser({ ...u, lastLoginAt: nowStr, lastActiveAt: nowStr, loginCount: nextLoginCount });
       setActiveExam(null);
       setSubmittedResult(null);
     } finally {
@@ -186,6 +281,16 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    const latest = appStateRef.current;
+    if (currentUser?.role === "STUDENT" && latest?.settings?.gasApiUrl) {
+      syncWithGoogleSheets(
+        latest.settings.gasApiUrl,
+        "SAVE_STATE",
+        { ...latest, settings: { ...latest.settings, geminiApiKey: "" } },
+        15000,
+        { keepalive: true }
+      );
+    }
     setCurrentUser(null);
     setActiveExam(null);
     setSubmittedResult(null);
@@ -285,6 +390,7 @@ export default function App() {
       id: "KQ_" + Date.now(),
       studentId: currentUser.id,
       studentName: currentUser.fullName,
+      studentClass: currentUser.studentClass || "",
       maDe: activeExam.maDe,
       tenDe: activeExam.tenDe,
       totalScore,
@@ -293,6 +399,7 @@ export default function App() {
       scoreP3: Math.round(scoreP3 * 100) / 100,
       correctCount,
       wrongCount,
+      totalQuestions: activeExam.questions.length,
       durationMinutes,
       submittedAt: new Date().toLocaleString("vi-VN"),
       questionDetails
@@ -308,6 +415,9 @@ export default function App() {
     setSubmittedResult(finalResult);
     setIsGradingAI(false);
 
+    const uncountedMinutes = Math.max(0, durationMinutes - sessionActiveMinutesRef.current);
+    sessionActiveMinutesRef.current += uncountedMinutes;
+
     updateStateAndSync((prev) => ({
       ...prev,
       results: [finalResult, ...prev.results],
@@ -315,8 +425,9 @@ export default function App() {
         u.id === currentUser.id
           ? {
               ...u,
-              examsCompleted: (u.examsCompleted || 0) + 1,
-              totalTimeMinutes: (u.totalTimeMinutes || 0) + durationMinutes
+              examsCompleted: (Number(u.examsCompleted) || 0) + 1,
+              totalTimeMinutes: (Number(u.totalTimeMinutes) || 0) + uncountedMinutes,
+              lastActiveAt: new Date().toLocaleString("vi-VN")
             }
           : u
       )
@@ -2627,40 +2738,978 @@ function AdminStudentsTab({ appState, setAppState, updateStateAndSync, showToast
 }
 
 function AdminResultsTab({ appState }) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [classFilter, setClassFilter] = useState("ALL");
+  const [activityFilter, setActivityFilter] = useState("ALL");
+  const [sortBy, setSortBy] = useState("bestScore"); // bestScore | activeMinutes | questionsCount | avgScore
+  const [sortDir, setSortDir] = useState("desc"); // desc | asc
+  const [expandedStudentId, setExpandedStudentId] = useState(null);
+  const [logStudentFilter, setLogStudentFilter] = useState("ALL");
+  const [logExamFilter, setLogExamFilter] = useState("ALL");
+  const [logSortBy, setLogSortBy] = useState("newest"); // newest | highest
+  const [reviewingAttempt, setReviewingAttempt] = useState(null);
+
+  const studentAccounts = useMemo(
+    () => (appState.users || []).filter((u) => u.role === "STUDENT"),
+    [appState.users]
+  );
+
+  const availableClasses = useMemo(() => {
+    const set = new Set();
+    studentAccounts.forEach((u) => {
+      if (u.studentClass && String(u.studentClass).trim()) {
+        set.add(String(u.studentClass).trim());
+      }
+    });
+    return Array.from(set).sort();
+  }, [studentAccounts]);
+
+  // Tổng hợp số liệu hoạt động, số đề, số câu & điểm thi từng lần cho từng tài khoản học sinh
+  const studentAnalytics = useMemo(() => {
+    const allResults = appState.results || [];
+    return studentAccounts.map((stu) => {
+      const matchedResults = allResults.filter(
+        (r) =>
+          r.studentId === stu.id ||
+          (r.studentName &&
+            stu.fullName &&
+            r.studentName.trim().toLowerCase() === stu.fullName.trim().toLowerCase())
+      );
+
+      const attemptsCount = Math.max(matchedResults.length, Number(stu.examsCompleted) || 0);
+      const uniqueExamsCount = new Set(matchedResults.map((r) => r.maDe || r.tenDe)).size;
+
+      let totalQuestionsCount = 0;
+      let answeredQuestionsCount = 0;
+      let correctQuestionsCount = 0;
+
+      matchedResults.forEach((r) => {
+        if (Array.isArray(r.questionDetails) && r.questionDetails.length > 0) {
+          totalQuestionsCount += r.questionDetails.length;
+          r.questionDetails.forEach((q) => {
+            if (q.part === 2 && q.userAnswer && typeof q.userAnswer === "object") {
+              if (["a", "b", "c", "d"].some((k) => q.userAnswer[k] !== null && q.userAnswer[k] !== undefined)) {
+                answeredQuestionsCount += 1;
+              }
+            } else if (q.userAnswer !== null && q.userAnswer !== undefined && String(q.userAnswer).trim() !== "") {
+              answeredQuestionsCount += 1;
+            }
+          });
+        } else {
+          const fallbackTotal = (Number(r.correctCount) || 0) + (Number(r.wrongCount) || 0);
+          totalQuestionsCount += fallbackTotal;
+          answeredQuestionsCount += fallbackTotal;
+        }
+        correctQuestionsCount += Number(r.correctCount) || 0;
+      });
+
+      const accuracyRate =
+        totalQuestionsCount > 0 ? Math.round((correctQuestionsCount / totalQuestionsCount) * 100) : 0;
+
+      let bestScore = null;
+      let bestAttempt = null;
+      let sumScore = 0;
+
+      matchedResults.forEach((r) => {
+        const sc = Number(r.totalScore) || 0;
+        sumScore += sc;
+        if (bestScore === null || sc > bestScore) {
+          bestScore = sc;
+          bestAttempt = r;
+        }
+      });
+
+      const avgScore =
+        matchedResults.length > 0 ? Math.round((sumScore / matchedResults.length) * 100) / 100 : null;
+
+      const activeMinutes = Math.max(0, Number(stu.totalTimeMinutes) || 0);
+      const loginCount = Math.max(0, Number(stu.loginCount) || 0);
+      const hasLoggedIn =
+        loginCount > 0 ||
+        (stu.lastLoginAt && stu.lastLoginAt !== "Chưa đăng nhập" && String(stu.lastLoginAt).trim() !== "");
+
+      return {
+        ...stu,
+        activeMinutes,
+        loginCount,
+        hasLoggedIn,
+        matchedResults,
+        attemptsCount,
+        uniqueExamsCount,
+        totalQuestionsCount,
+        answeredQuestionsCount,
+        correctQuestionsCount,
+        accuracyRate,
+        bestScore,
+        bestAttempt,
+        avgScore
+      };
+    });
+  }, [studentAccounts, appState.results]);
+
+  // Tính chỉ số dẫn đầu toàn hệ thống
+  const highlights = useMemo(() => {
+    const withScores = studentAnalytics.filter((s) => s.bestScore !== null);
+    const sortedByBest = [...withScores].sort(
+      (a, b) => (b.bestScore || 0) - (a.bestScore || 0) || (b.avgScore || 0) - (a.avgScore || 0)
+    );
+    const topScorer = sortedByBest[0] || null;
+    const runnerUpScorer = sortedByBest[1] || null;
+
+    const sortedByTime = [...studentAnalytics].sort(
+      (a, b) => b.activeMinutes - a.activeMinutes || b.attemptsCount - a.attemptsCount
+    );
+    const mostActiveTime = sortedByTime[0] && sortedByTime[0].activeMinutes > 0 ? sortedByTime[0] : null;
+
+    const sortedByQuestions = [...studentAnalytics].sort(
+      (a, b) => b.totalQuestionsCount - a.totalQuestionsCount || b.attemptsCount - a.attemptsCount
+    );
+    const mostQuestions =
+      sortedByQuestions[0] && (sortedByQuestions[0].totalQuestionsCount > 0 || sortedByQuestions[0].attemptsCount > 0)
+        ? sortedByQuestions[0]
+        : null;
+
+    const totalClassQuestions = studentAnalytics.reduce((acc, s) => acc + s.totalQuestionsCount, 0);
+    const totalClassMinutes = studentAnalytics.reduce((acc, s) => acc + s.activeMinutes, 0);
+    const activeStudentsCount = studentAnalytics.filter((s) => s.attemptsCount > 0 || s.activeMinutes > 0).length;
+    const inactiveStudentsCount = Math.max(0, studentAnalytics.length - activeStudentsCount);
+
+    const allResults = appState.results || [];
+    const classAvgScore =
+      allResults.length > 0
+        ? Math.round((allResults.reduce((acc, r) => acc + (Number(r.totalScore) || 0), 0) / allResults.length) * 100) /
+          100
+        : null;
+
+    const maxMinutes = Math.max(1, ...studentAnalytics.map((s) => s.activeMinutes));
+    const maxQuestions = Math.max(1, ...studentAnalytics.map((s) => s.totalQuestionsCount));
+
+    return {
+      topScorer,
+      runnerUpScorer,
+      mostActiveTime,
+      mostQuestions,
+      totalClassQuestions,
+      totalClassMinutes,
+      activeStudentsCount,
+      inactiveStudentsCount,
+      classAvgScore,
+      maxMinutes,
+      maxQuestions
+    };
+  }, [studentAnalytics, appState.results]);
+
+  const handleToggleSort = (field) => {
+    if (sortBy === field) {
+      setSortDir((prev) => (prev === "desc" ? "asc" : "desc"));
+    } else {
+      setSortBy(field);
+      setSortDir("desc");
+    }
+  };
+
+  const filteredAndSortedStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = studentAnalytics.filter((s) => {
+      if (classFilter !== "ALL" && (s.studentClass || "") !== classFilter) return false;
+      if (activityFilter === "DONE_EXAM" && s.attemptsCount === 0) return false;
+      if (activityFilter === "NO_EXAM" && s.attemptsCount > 0) return false;
+      if (activityFilter === "NEVER_LOGIN" && s.hasLoggedIn) return false;
+      if (!q) return true;
+      return (
+        (s.fullName || "").toLowerCase().includes(q) ||
+        (s.username || "").toLowerCase().includes(q) ||
+        (s.studentClass || "").toLowerCase().includes(q)
+      );
+    });
+
+    const mult = sortDir === "desc" ? -1 : 1;
+    return [...list].sort((a, b) => {
+      if (sortBy === "bestScore") {
+        const va = a.bestScore !== null ? a.bestScore : -1;
+        const vb = b.bestScore !== null ? b.bestScore : -1;
+        if (va !== vb) return (va - vb) * mult;
+        return (a.avgScore || 0) - (b.avgScore || 0);
+      }
+      if (sortBy === "activeMinutes") {
+        if (a.activeMinutes !== b.activeMinutes) return (a.activeMinutes - b.activeMinutes) * mult;
+        return (a.attemptsCount - b.attemptsCount) * mult;
+      }
+      if (sortBy === "questionsCount") {
+        if (a.totalQuestionsCount !== b.totalQuestionsCount) {
+          return (a.totalQuestionsCount - b.totalQuestionsCount) * mult;
+        }
+        return (a.attemptsCount - b.attemptsCount) * mult;
+      }
+      if (sortBy === "avgScore") {
+        const va = a.avgScore !== null ? a.avgScore : -1;
+        const vb = b.avgScore !== null ? b.avgScore : -1;
+        return (va - vb) * mult;
+      }
+      return 0;
+    });
+  }, [studentAnalytics, searchQuery, classFilter, activityFilter, sortBy, sortDir]);
+
+  const filteredAttemptsLog = useMemo(() => {
+    const list = (appState.results || []).filter((r) => {
+      if (logStudentFilter !== "ALL" && r.studentId !== logStudentFilter && r.studentName !== logStudentFilter) {
+        return false;
+      }
+      if (logExamFilter !== "ALL" && r.maDe !== logExamFilter) return false;
+      return true;
+    });
+    if (logSortBy === "highest") {
+      return [...list].sort((a, b) => (Number(b.totalScore) || 0) - (Number(a.totalScore) || 0));
+    }
+    return list;
+  }, [appState.results, logStudentFilter, logExamFilter, logSortBy]);
+
+  const handleExportCsv = () => {
+    const headers = [
+      "Hạng",
+      "Họ và tên",
+      "Username",
+      "Lớp",
+      "Thời gian hoạt động (phút)",
+      "Thời gian hoạt động",
+      "Số lần đăng nhập",
+      "Đăng nhập gần nhất",
+      "Số lượt nộp đề",
+      "Số đề khác nhau",
+      "Tổng số câu đã làm",
+      "Số câu đúng",
+      "Tỉ lệ đúng (%)",
+      "Điểm cao nhất",
+      "Đề đạt điểm cao nhất",
+      "Điểm trung bình",
+      "Chi tiết điểm các lần thi"
+    ];
+
+    const escapeCsv = (val) => {
+      const s = String(val ?? "");
+      if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+
+    const rows = filteredAndSortedStudents.map((s, idx) => {
+      const scoresSummary =
+        s.matchedResults.length > 0
+          ? s.matchedResults.map((r) => `${r.tenDe}: ${r.totalScore}đ (${r.submittedAt})`).join(" | ")
+          : "Chưa thi";
+      return [
+        idx + 1,
+        s.fullName,
+        s.username,
+        s.studentClass || "",
+        s.activeMinutes,
+        formatDurationVi(s.activeMinutes),
+        s.loginCount,
+        s.lastLoginAt || "Chưa đăng nhập",
+        s.attemptsCount,
+        s.uniqueExamsCount,
+        s.totalQuestionsCount,
+        s.correctQuestionsCount,
+        `${s.accuracyRate}%`,
+        s.bestScore !== null ? s.bestScore : "Chưa thi",
+        s.bestAttempt ? s.bestAttempt.tenDe : "",
+        s.avgScore !== null ? s.avgScore : "",
+        scoresSummary
+      ]
+        .map(escapeCsv)
+        .join(",");
+    });
+
+    const csvContent = "\uFEFF" + [headers.map(escapeCsv).join(","), ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ThongKeHocTap_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const getScoreBadgeClass = (score, isBest = false) => {
+    const s = Number(score) || 0;
+    if (isBest && s >= 8) return "bg-emerald-600 text-white border-emerald-700 shadow-xs";
+    if (s >= 8) return "bg-emerald-50 text-emerald-800 border-emerald-300";
+    if (s >= 6.5) return "bg-sky-50 text-sky-800 border-sky-300";
+    if (s >= 5) return "bg-amber-50 text-amber-800 border-amber-300";
+    return "bg-rose-50 text-rose-800 border-rose-300";
+  };
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
-      <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-        <h3 className="font-bold text-slate-900">Bảng tổng hợp kết quả thi của học sinh</h3>
-        <span className="text-xs text-slate-500">Tổng số lượt nộp bài: {appState.results.length}</span>
+    <div className="space-y-6">
+      {/* 1. BỐN THẺ VINH DANH & TỔNG QUAN NHANH */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-gradient-to-br from-amber-500 to-orange-600 rounded-2xl p-4 text-white shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-100">Điểm cao nhất hệ thống</span>
+            <Crown className="w-5 h-5 text-amber-200" />
+          </div>
+          {highlights.topScorer ? (
+            <div className="mt-2">
+              <p className="text-2xl font-extrabold">{highlights.topScorer.bestScore} / 10 điểm</p>
+              <p className="text-sm font-bold mt-0.5 truncate">
+                {highlights.topScorer.fullName} ({highlights.topScorer.studentClass || "HS"})
+              </p>
+              <p className="text-[11px] text-amber-100 truncate mt-0.5">
+                Đạt tại: {highlights.topScorer.bestAttempt?.tenDe}
+              </p>
+              {highlights.runnerUpScorer && (
+                <p className="text-[11px] text-amber-100/90 mt-1 pt-1 border-t border-white/20 truncate">
+                  Á quân: {highlights.runnerUpScorer.fullName} ({highlights.runnerUpScorer.bestScore}đ)
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-amber-100 mt-3">Chưa có bài thi nào được nộp.</p>
+          )}
+        </div>
+
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 rounded-2xl p-4 text-white shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-emerald-100">Học chăm chỉ nhất</span>
+            <Clock className="w-5 h-5 text-emerald-200" />
+          </div>
+          {highlights.mostActiveTime ? (
+            <div className="mt-2">
+              <p className="text-2xl font-extrabold">{formatDurationVi(highlights.mostActiveTime.activeMinutes)}</p>
+              <p className="text-sm font-bold mt-0.5 truncate">
+                {highlights.mostActiveTime.fullName} ({highlights.mostActiveTime.studentClass || "HS"})
+              </p>
+              <p className="text-[11px] text-emerald-100 mt-0.5">
+                Đăng nhập {highlights.mostActiveTime.loginCount} lần • Tổng cả lớp: {formatDurationVi(highlights.totalClassMinutes)}
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-emerald-100 mt-3">Chưa ghi nhận thời gian học trực tuyến.</p>
+          )}
+        </div>
+
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl p-4 text-white shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-blue-100">Luyện nhiều đề & câu nhất</span>
+            <Award className="w-5 h-5 text-blue-200" />
+          </div>
+          {highlights.mostQuestions ? (
+            <div className="mt-2">
+              <p className="text-2xl font-extrabold">
+                {highlights.mostQuestions.attemptsCount} đề • {highlights.mostQuestions.totalQuestionsCount} câu
+              </p>
+              <p className="text-sm font-bold mt-0.5 truncate">
+                {highlights.mostQuestions.fullName} ({highlights.mostQuestions.studentClass || "HS"})
+              </p>
+              <p className="text-[11px] text-blue-100 mt-0.5">
+                Đúng {highlights.mostQuestions.correctQuestionsCount}/{highlights.mostQuestions.totalQuestionsCount} câu ({highlights.mostQuestions.accuracyRate}%) • Cả lớp: {highlights.totalClassQuestions} câu
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-blue-100 mt-3">Chưa có học sinh nào hoàn thành câu hỏi.</p>
+          )}
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Mức độ tham gia lớp</span>
+            <Activity className="w-5 h-5 text-emerald-600" />
+          </div>
+          <div className="mt-2 space-y-1">
+            <p className="text-2xl font-extrabold text-slate-900">
+              {highlights.activeStudentsCount} / {studentAnalytics.length}{" "}
+              <span className="text-xs font-semibold text-slate-500">tài khoản tích cực</span>
+            </p>
+            <p className="text-xs text-slate-600">
+              Điểm TB toàn hệ thống:{" "}
+              <span className="font-bold text-emerald-700">
+                {highlights.classAvgScore !== null ? `${highlights.classAvgScore} điểm` : "Chưa có"}
+              </span>
+            </p>
+            {highlights.inactiveStudentsCount > 0 && (
+              <p className="text-[11px] font-semibold text-rose-600">
+                Có {highlights.inactiveStudentsCount} tài khoản chưa học / chưa nộp đề nào
+              </p>
+            )}
+          </div>
+        </div>
       </div>
-      <table className="w-full text-sm text-left">
-        <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-          <tr>
-            <th className="p-3.5">Học sinh</th>
-            <th className="p-3.5">Đề thi</th>
-            <th className="p-3.5">Phần I / II / III</th>
-            <th className="p-3.5">Tổng điểm</th>
-            <th className="p-3.5">Thời gian nộp</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {appState.results.map((r) => (
-            <tr key={r.id} className="hover:bg-slate-50">
-              <td className="p-3.5 font-semibold text-slate-900">{r.studentName}</td>
-              <td className="p-3.5 text-slate-700">{r.tenDe}</td>
-              <td className="p-3.5 text-xs text-slate-600">
-                {r.scoreP1}đ / {r.scoreP2}đ / {r.scoreP3}đ
-              </td>
-              <td className="p-3.5">
-                <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 font-extrabold">
-                  {r.totalScore} điểm
-                </span>
-              </td>
-              <td className="p-3.5 text-xs text-slate-500">{r.submittedAt}</td>
+
+      {/* 2. BẢNG THỐNG KÊ & XẾP HẠNG CHI TIẾT TỪNG TÀI KHOẢN HỌC SINH */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-slate-100 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                <BarChart3 className="w-5 h-5 text-emerald-600" />
+                Bảng Thống Kê Hoạt Động, Số Đề - Số Câu & Điểm Thi Từng Tài Khoản
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Bấm vào các nút sắp xếp bên dưới để xem ngay tài khoản học nhiều nhất / ít nhất hoặc điểm cao nhất
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
+            >
+              <Download className="w-4 h-4" />
+              Xuất Excel (.csv)
+            </button>
+          </div>
+
+          {/* Bộ lọc & Sắp xếp */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm tên học sinh, username..."
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <select
+              value={classFilter}
+              onChange={(e) => setClassFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white focus:outline-none focus:border-emerald-500"
+            >
+              <option value="ALL">Tất cả lớp ({studentAnalytics.length} HS)</option>
+              {availableClasses.map((cls) => (
+                <option key={cls} value={cls}>
+                  Lớp {cls}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={activityFilter}
+              onChange={(e) => setActivityFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white focus:outline-none focus:border-emerald-500"
+            >
+              <option value="ALL">Tất cả mức độ học</option>
+              <option value="DONE_EXAM">Đã làm bài thi</option>
+              <option value="NO_EXAM">Chưa làm bài nào (Học ít)</option>
+              <option value="NEVER_LOGIN">Chưa từng đăng nhập</option>
+            </select>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: "bestScore", label: "Điểm cao nhất" },
+                { id: "activeMinutes", label: "Thời gian học" },
+                { id: "questionsCount", label: "Số đề & câu" },
+                { id: "avgScore", label: "Điểm TB" }
+              ].map((btn) => {
+                const isActive = sortBy === btn.id;
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => handleToggleSort(btn.id)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-1 transition ${
+                      isActive
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    <span>{btn.label}</span>
+                    <ArrowUpDown className="w-3 h-3" />
+                    {isActive && (
+                      <span className="text-[10px] text-emerald-300">
+                        {sortDir === "desc" ? "↓Nhiều/Cao" : "↑Ít/Thấp"}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase font-bold">
+              <tr>
+                <th className="p-3.5 w-14 text-center">Hạng</th>
+                <th className="p-3.5 min-w-[190px]">Tài khoản học sinh</th>
+                <th className="p-3.5 min-w-[185px]">Thời gian hoạt động</th>
+                <th className="p-3.5 min-w-[185px]">Số đề & Số câu đã làm</th>
+                <th className="p-3.5 min-w-[145px]">Điểm cao nhất</th>
+                <th className="p-3.5 min-w-[260px]">Điểm thi các lần</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredAndSortedStudents.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-500 text-sm">
+                    Không tìm thấy tài khoản học sinh nào khớp với bộ lọc hiện tại.
+                  </td>
+                </tr>
+              ) : (
+                filteredAndSortedStudents.map((stu, index) => {
+                  const rank = index + 1;
+                  const timePct = Math.min(100, Math.round((stu.activeMinutes / highlights.maxMinutes) * 100));
+                  const qPct = Math.min(100, Math.round((stu.totalQuestionsCount / highlights.maxQuestions) * 100));
+                  const isExpanded = expandedStudentId === stu.id;
+
+                  let activityBadge = { text: "Chưa hoạt động", cls: "bg-slate-100 text-slate-600" };
+                  if (stu.activeMinutes >= 45 || stu.attemptsCount >= 3) {
+                    activityBadge = { text: "Học tích cực", cls: "bg-emerald-100 text-emerald-800" };
+                  } else if (stu.activeMinutes >= 15 || stu.attemptsCount >= 1) {
+                    activityBadge = { text: "Khá đều", cls: "bg-sky-100 text-sky-800" };
+                  } else if (stu.hasLoggedIn || stu.activeMinutes > 0) {
+                    activityBadge = { text: "Học ít", cls: "bg-amber-100 text-amber-800" };
+                  }
+
+                  return (
+                    <React.Fragment key={stu.id}>
+                      <tr className="hover:bg-slate-50/90 transition align-top">
+                        {/* Hạng */}
+                        <td className="p-3.5 text-center">
+                          {rank === 1 && sortDir === "desc" ? (
+                            <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-amber-400 text-slate-900 font-extrabold text-xs shadow-xs">
+                              1
+                            </span>
+                          ) : rank === 2 && sortDir === "desc" ? (
+                            <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-300 text-slate-900 font-extrabold text-xs">
+                              2
+                            </span>
+                          ) : rank === 3 && sortDir === "desc" ? (
+                            <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-amber-700 text-white font-extrabold text-xs">
+                              3
+                            </span>
+                          ) : (
+                            <span className="text-xs font-bold text-slate-500">#{rank}</span>
+                          )}
+                        </td>
+
+                        {/* Tài khoản */}
+                        <td className="p-3.5">
+                          <p className="font-bold text-slate-900">{stu.fullName}</p>
+                          <p className="text-xs text-slate-500">
+                            <span className="font-mono text-slate-700">@{stu.username}</span> • Lớp{" "}
+                            <span className="font-semibold text-slate-700">{stu.studentClass || "9A4"}</span>
+                          </p>
+                          <p className="text-[11px] text-slate-400 mt-1">
+                            Đăng nhập: <span className="font-semibold text-slate-600">{stu.loginCount} lần</span>
+                            {stu.lastLoginAt && stu.lastLoginAt !== "Chưa đăng nhập"
+                              ? ` • Cuối: ${stu.lastLoginAt}`
+                              : " • Chưa đăng nhập"}
+                          </p>
+                        </td>
+
+                        {/* Thời gian hoạt động */}
+                        <td className="p-3.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-extrabold text-slate-900 text-xs">
+                              {formatDurationVi(stu.activeMinutes)}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${activityBadge.cls}`}>
+                              {activityBadge.text}
+                            </span>
+                          </div>
+                          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
+                            <div
+                              className="h-full bg-emerald-500 rounded-full transition-all"
+                              style={{ width: `${timePct}%` }}
+                            />
+                          </div>
+                          {stu.lastActiveAt && (
+                            <p className="text-[10px] text-slate-400 mt-1">Hoạt động gần nhất: {stu.lastActiveAt}</p>
+                          )}
+                        </td>
+
+                        {/* Số đề & Số câu */}
+                        <td className="p-3.5">
+                          <div className="text-xs">
+                            <span className="font-extrabold text-blue-700">{stu.attemptsCount} lượt đề</span>
+                            {stu.uniqueExamsCount > 0 && (
+                              <span className="text-slate-500"> ({stu.uniqueExamsCount} đề khác nhau)</span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-700 mt-0.5">
+                            Đã giải: <span className="font-bold text-slate-900">{stu.totalQuestionsCount} câu</span>
+                            {stu.totalQuestionsCount > 0 && (
+                              <span className="text-emerald-700 font-semibold">
+                                {" "}
+                                (đúng {stu.correctQuestionsCount} • {stu.accuracyRate}%)
+                              </span>
+                            )}
+                          </div>
+                          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2">
+                            <div
+                              className="h-full bg-blue-500 rounded-full transition-all"
+                              style={{ width: `${qPct}%` }}
+                            />
+                          </div>
+                        </td>
+
+                        {/* Điểm cao nhất */}
+                        <td className="p-3.5">
+                          {stu.bestScore !== null ? (
+                            <div>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-extrabold ${getScoreBadgeClass(
+                                  stu.bestScore,
+                                  true
+                                )}`}
+                              >
+                                <Trophy className="w-3.5 h-3.5" />
+                                {stu.bestScore} điểm
+                              </span>
+                              {stu.bestAttempt && (
+                                <p className="text-[11px] text-slate-500 mt-1 line-clamp-1" title={stu.bestAttempt.tenDe}>
+                                  {stu.bestAttempt.tenDe}
+                                </p>
+                              )}
+                              {stu.avgScore !== null && (
+                                <p className="text-[10px] text-slate-400">TB: {stu.avgScore}đ</p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="inline-block px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-xs font-semibold">
+                              Chưa thi
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Điểm thi các lần */}
+                        <td className="p-3.5">
+                          {stu.matchedResults.length === 0 ? (
+                            <span className="text-xs text-slate-400 italic">Chưa có lượt nộp bài nào</span>
+                          ) : (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {stu.matchedResults.map((r, rIdx) => {
+                                  const isStudentBest = Number(r.totalScore) === stu.bestScore;
+                                  return (
+                                    <button
+                                      key={r.id || rIdx}
+                                      type="button"
+                                      onClick={() => setReviewingAttempt(r)}
+                                      title={`${r.tenDe} • Nộp lúc ${r.submittedAt} (Bấm để xem bài làm)`}
+                                      className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 hover:opacity-85 transition ${getScoreBadgeClass(
+                                        r.totalScore,
+                                        isStudentBest
+                                      )}`}
+                                    >
+                                      {isStudentBest && <Crown className="w-3 h-3 shrink-0" />}
+                                      <span className="max-w-[110px] truncate">{r.tenDe}:</span>
+                                      <span>{r.totalScore}đ</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedStudentId(isExpanded ? null : stu.id)}
+                                className="text-[11px] font-semibold text-blue-600 hover:underline flex items-center gap-1"
+                              >
+                                {isExpanded ? (
+                                  <>
+                                    <ChevronUp className="w-3.5 h-3.5" /> Thu gọn chi tiết các lần thi
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="w-3.5 h-3.5" /> Xem bảng {stu.matchedResults.length} lần thi
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+
+                      {/* Hàng mở rộng hiển thị từng lần thi của tài khoản này */}
+                      {isExpanded && stu.matchedResults.length > 0 && (
+                        <tr className="bg-slate-50/90">
+                          <td colSpan={6} className="px-6 py-4">
+                            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                              <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between">
+                                <span className="text-xs font-bold text-slate-800">
+                                  Lịch sử {stu.matchedResults.length} lần thi của {stu.fullName} (@{stu.username})
+                                </span>
+                                <span className="text-xs text-slate-500">
+                                  Điểm cao nhất: <strong className="text-emerald-700">{stu.bestScore}đ</strong> • Điểm TB:{" "}
+                                  <strong>{stu.avgScore}đ</strong>
+                                </span>
+                              </div>
+                              <table className="w-full text-xs text-left">
+                                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                                  <tr>
+                                    <th className="p-2.5">Lần</th>
+                                    <th className="p-2.5">Tên đề thi</th>
+                                    <th className="p-2.5">Điểm Phần I / II / III</th>
+                                    <th className="p-2.5">Số câu đúng</th>
+                                    <th className="p-2.5">Tổng điểm</th>
+                                    <th className="p-2.5">Thời gian nộp</th>
+                                    <th className="p-2.5 text-right">Bài làm</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {stu.matchedResults.map((att, aIdx) => (
+                                    <tr key={att.id || aIdx} className="hover:bg-slate-50">
+                                      <td className="p-2.5 font-bold text-slate-500">#{aIdx + 1}</td>
+                                      <td className="p-2.5 font-semibold text-slate-900">{att.tenDe}</td>
+                                      <td className="p-2.5 text-slate-600">
+                                        {att.scoreP1}đ / {att.scoreP2}đ / {att.scoreP3}đ
+                                      </td>
+                                      <td className="p-2.5 text-slate-700">
+                                        {att.correctCount} /{" "}
+                                        {att.totalQuestions || (att.correctCount || 0) + (att.wrongCount || 0)} câu
+                                      </td>
+                                      <td className="p-2.5">
+                                        <span
+                                          className={`px-2 py-0.5 rounded font-extrabold border ${getScoreBadgeClass(
+                                            att.totalScore,
+                                            Number(att.totalScore) === stu.bestScore
+                                          )}`}
+                                        >
+                                          {att.totalScore} điểm
+                                        </span>
+                                      </td>
+                                      <td className="p-2.5 text-slate-500">{att.submittedAt}</td>
+                                      <td className="p-2.5 text-right">
+                                        <button
+                                          type="button"
+                                          onClick={() => setReviewingAttempt(att)}
+                                          className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold inline-flex items-center gap-1"
+                                        >
+                                          <Eye className="w-3.5 h-3.5" /> Xem bài
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 3. BẢNG NHẬT KÝ TẤT CẢ CÁC LƯỢT NỘP BÀI */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+        <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-bold text-slate-900">Nhật ký tất cả các lượt nộp bài</h3>
+            <p className="text-xs text-slate-500">Tổng số lượt nộp bài: {filteredAttemptsLog.length}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={logStudentFilter}
+              onChange={(e) => setLogStudentFilter(e.target.value)}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 bg-white"
+            >
+              <option value="ALL">Tất cả học sinh</option>
+              {studentAccounts.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.fullName} ({u.username})
+                </option>
+              ))}
+            </select>
+            <select
+              value={logExamFilter}
+              onChange={(e) => setLogExamFilter(e.target.value)}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 bg-white"
+            >
+              <option value="ALL">Tất cả đề thi</option>
+              {(appState.exams || []).map((ex) => (
+                <option key={ex.maDe} value={ex.maDe}>
+                  {ex.tenDe}
+                </option>
+              ))}
+            </select>
+            <select
+              value={logSortBy}
+              onChange={(e) => setLogSortBy(e.target.value)}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 bg-white"
+            >
+              <option value="newest">Sắp xếp: Mới nhất</option>
+              <option value="highest">Sắp xếp: Điểm cao nhất</option>
+            </select>
+          </div>
+        </div>
+
+        <table className="w-full text-sm text-left">
+          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold text-xs">
+            <tr>
+              <th className="p-3.5">Học sinh</th>
+              <th className="p-3.5">Đề thi</th>
+              <th className="p-3.5">Phần I / II / III</th>
+              <th className="p-3.5">Số câu đúng</th>
+              <th className="p-3.5">Tổng điểm</th>
+              <th className="p-3.5">Thời gian nộp</th>
+              <th className="p-3.5 text-right">Chi tiết</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filteredAttemptsLog.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="p-6 text-center text-slate-400 text-xs">
+                  Chưa có lượt nộp bài nào phù hợp.
+                </td>
+              </tr>
+            ) : (
+              filteredAttemptsLog.map((r) => (
+                <tr key={r.id} className="hover:bg-slate-50">
+                  <td className="p-3.5 font-semibold text-slate-900">{r.studentName}</td>
+                  <td className="p-3.5 text-slate-700">{r.tenDe}</td>
+                  <td className="p-3.5 text-xs text-slate-600">
+                    {r.scoreP1}đ / {r.scoreP2}đ / {r.scoreP3}đ
+                  </td>
+                  <td className="p-3.5 text-xs text-slate-700">
+                    {r.correctCount}/{r.totalQuestions || (r.correctCount || 0) + (r.wrongCount || 0)} câu
+                  </td>
+                  <td className="p-3.5">
+                    <span className={`px-3 py-1 rounded-full border font-extrabold text-xs ${getScoreBadgeClass(r.totalScore)}`}>
+                      {r.totalScore} điểm
+                    </span>
+                  </td>
+                  <td className="p-3.5 text-xs text-slate-500">{r.submittedAt}</td>
+                  <td className="p-3.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => setReviewingAttempt(r)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 text-xs font-semibold inline-flex items-center gap-1"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Xem bài
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* 4. MODAL XEM CHI TIẾT BÀI LÀM TỪNG CÂU CỦA HỌC SINH */}
+      {reviewingAttempt && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3">
+              <div>
+                <h4 className="font-bold text-base">
+                  Bài làm của {reviewingAttempt.studentName} — {reviewingAttempt.tenDe}
+                </h4>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Tổng điểm: <strong className="text-emerald-400">{reviewingAttempt.totalScore} / 10</strong> (Phần I:{" "}
+                  {reviewingAttempt.scoreP1}đ • Phần II: {reviewingAttempt.scoreP2}đ • Phần III:{" "}
+                  {reviewingAttempt.scoreP3}đ) • Nộp lúc: {reviewingAttempt.submittedAt}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewingAttempt(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-3">
+              {reviewingAttempt.aiFeedback && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-slate-700 whitespace-pre-line">
+                  <p className="font-bold text-amber-900 mb-1">Nhận xét từ AI:</p>
+                  {reviewingAttempt.aiFeedback}
+                </div>
+              )}
+
+              {Array.isArray(reviewingAttempt.questionDetails) && reviewingAttempt.questionDetails.length > 0 ? (
+                reviewingAttempt.questionDetails.map((item, idx) => {
+                  const isPartialPart2 = item.part === 2 && item.earned > 0 && !item.isCorrect;
+                  const tone = item.isCorrect
+                    ? "bg-emerald-50/70 border-emerald-300"
+                    : isPartialPart2
+                    ? "bg-amber-50/60 border-amber-300"
+                    : "bg-rose-50/60 border-rose-200";
+                  return (
+                    <div key={item.id || idx} className={`p-3 rounded-xl border text-xs space-y-1.5 ${tone}`}>
+                      <div className="flex items-center justify-between font-bold text-slate-900">
+                        <span>
+                          Phần {item.part} - Câu {item.num}
+                        </span>
+                        <span className={item.earned > 0 ? "text-emerald-700" : "text-rose-700"}>
+                          {item.earned > 0 ? `+${item.earned}đ` : "0đ"}
+                        </span>
+                      </div>
+
+                      {item.part === 2 && typeof item.answer === "object" ? (
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-slate-600">HS chọn:</span>
+                            {["a", "b", "c", "d"].map((k) => {
+                              const uVal = item.userAnswer ? item.userAnswer[k] : null;
+                              const kVal = item.answer[k];
+                              const uText = uVal === "True" ? "Đ" : uVal === "False" ? "S" : "Trống";
+                              const ok = uVal !== null && uVal !== undefined && uVal === kVal;
+                              return (
+                                <span
+                                  key={k}
+                                  className={`px-2 py-0.5 rounded font-bold border ${
+                                    ok
+                                      ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                      : "bg-rose-100 text-rose-800 border-rose-300"
+                                  }`}
+                                >
+                                  {k}:{uText} {ok ? "✓" : "✗"}
+                                </span>
+                              );
+                            })}
+                          </div>
+                          <p className="text-slate-600">
+                            Đáp án đúng:{" "}
+                            <strong className="text-slate-900">
+                              {["a", "b", "c", "d"]
+                                .map((k) => `${k}:${item.answer[k] === "True" ? "Đ" : "S"}`)
+                                .join(", ")}
+                            </strong>
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-3 text-slate-700">
+                          <span>
+                            HS chọn:{" "}
+                            <strong
+                              className={`px-2 py-0.5 rounded border ${
+                                item.isCorrect
+                                  ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                  : "bg-rose-100 text-rose-800 border-rose-300"
+                              }`}
+                            >
+                              {item.userAnswer !== null && String(item.userAnswer).trim() !== ""
+                                ? `${item.userAnswer} ${item.isCorrect ? "✓" : "✗"}`
+                                : "Chưa trả lời ✗"}
+                            </strong>
+                          </span>
+                          <span>
+                            Đáp án đúng: <strong className="text-slate-900">{item.answer}</strong>
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="text-xs text-slate-500 text-center py-4">
+                  Lượt thi này không lưu chi tiết từng câu hỏi.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
