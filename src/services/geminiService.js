@@ -1,4 +1,4 @@
-// Dịch vụ kết nối trực tiếp Gemini API (chạy từ trình duyệt tĩnh GitHub / Cloudflare Pages)
+// Dịch vụ kết nối trực tiếp Gemini API (hỗ trợ đọc trực tiếp PDF / Ảnh bảng đáp án + tách Timestamp + Nhận xét)
 const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
 
 export function extractYouTubeId(urlOrId) {
@@ -20,7 +20,20 @@ export function normalizeDrivePreviewUrl(urlOrId) {
   return trimmed;
 }
 
-// Bộ phân tích timestamp cục bộ dự phòng (hoạt động ngay cả khi chưa nhập API Key)
+export function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const base64 = result.includes(",") ? result.split(",")[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// Bộ phân tích timestamp cục bộ dự phòng
 export function parseTimestampsLocally(description) {
   if (!description) return [];
   const lines = description.split(/\r?\n/);
@@ -57,15 +70,15 @@ export function parseTimestampsLocally(description) {
   return parsed;
 }
 
-async function callGeminiRaw(apiKey, prompt, jsonMode = false) {
+async function callGeminiParts(apiKey, parts, jsonMode = false) {
   let lastErr = null;
   for (const model of GEMINI_MODELS) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const body = {
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        contents: [{ role: "user", parts }],
         generationConfig: {
-          temperature: 0.2,
+          temperature: 0.1,
           ...(jsonMode ? { responseMimeType: "application/json" } : {})
         }
       };
@@ -88,7 +101,85 @@ async function callGeminiRaw(apiKey, prompt, jsonMode = false) {
   throw lastErr || new Error("Không thể kết nối tới Gemini API.");
 }
 
-// 1. Dùng AI Gemini tách Timestamp & Chuyên đề từ mô tả YouTube
+// 1. Dùng Gemini AI đọc trực tiếp bảng đáp án từ file PDF / Ảnh (hoặc văn bản)
+export async function extractAnswersFromFileWithAI(apiKey, fileObj, gasUrl = "") {
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error("Vui lòng nhập Gemini API Key trong mục 'Tổng quan & API' trước khi dùng tính năng đọc đáp án tự động!");
+  }
+  if (!fileObj) {
+    throw new Error("Vui lòng chọn File Đáp án (.pdf, .png, .jpg, hoặc .docx) trước!");
+  }
+
+  const prompt = `Bạn là trợ lý khảo thí môn Toán & KHTN THCS (GDPT 2018).
+Hãy đọc kỹ BẢNG ĐÁP ÁN trong tệp đính kèm và trích xuất toàn bộ đáp án chuẩn theo cấu trúc đề thi 3 phần:
+- Phần I (part = 1): Trắc nghiệm nhiều phương án lựa chọn (1 đáp án đúng: "A", "B", "C", hoặc "D").
+- Phần II (part = 2): Trắc nghiệm Đúng / Sai, mỗi câu có 4 ý a, b, c, d. Trả về object {"a": "True"|"False", "b": "True"|"False", "c": "True"|"False", "d": "True"|"False"} (Đúng -> "True", Sai -> "False").
+- Phần III (part = 3): Trả lời ngắn (giá trị số tối đa 4 ký tự, ví dụ: "13", "-2", "4.5", "0.25").
+
+Trả về duy nhất đối tượng JSON hợp lệ theo đúng mẫu sau:
+{
+  "part1": [
+    { "num": 1, "answer": "A", "topic": "Tên chuyên đề ngắn gọn" }
+  ],
+  "part2": [
+    { "num": 1, "answer": { "a": "True", "b": "False", "c": "True", "d": "True" }, "topic": "Tên chuyên đề" }
+  ],
+  "part3": [
+    { "num": 1, "answer": "13", "topic": "Tên chuyên đề" }
+  ]
+}`;
+
+  const mime = fileObj.type || "";
+  const isNativeGeminiFile = mime === "application/pdf" || mime.startsWith("image/");
+
+  let rawText = "";
+  if (isNativeGeminiFile) {
+    const base64Data = await fileToBase64(fileObj);
+    rawText = await callGeminiParts(
+      apiKey.trim(),
+      [
+        { text: prompt },
+        { inlineData: { mimeType: mime, data: base64Data } }
+      ],
+      true
+    );
+  } else if (gasUrl && gasUrl.trim()) {
+    // Nếu là file .docx và có Google Apps Script Bridge, nhờ Apps Script chuyển DOCX -> PDF rồi đọc bằng Gemini
+    const base64Data = await fileToBase64(fileObj);
+    const convRes = await fetch(gasUrl.trim(), {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "CONVERT_DOCX_TO_PDF_BASE64",
+        payload: { fileName: fileObj.name, base64Data }
+      })
+    });
+    const convJson = await convRes.json();
+    if (!convJson.success || !convJson.pdfBase64) {
+      throw new Error("Không thể chuyển đổi file .docx sang PDF. Bạn hãy xuất file đáp án sang .pdf rồi tải lên nhé!");
+    }
+    rawText = await callGeminiParts(
+      apiKey.trim(),
+      [
+        { text: prompt },
+        { inlineData: { mimeType: "application/pdf", data: convJson.pdfBase64 } }
+      ],
+      true
+    );
+  } else {
+    throw new Error("Trình duyệt đọc trực tiếp tốt nhất tệp .PDF hoặc ảnh chụp bảng đáp án (.PNG/.JPG). Nếu dùng .DOCX, hãy lưu sang PDF hoặc kết nối Google Apps Script ở mục Tổng quan & API!");
+  }
+
+  const cleaned = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+  const parsed = JSON.parse(cleaned);
+  return {
+    part1: Array.isArray(parsed.part1) ? parsed.part1 : [],
+    part2: Array.isArray(parsed.part2) ? parsed.part2 : [],
+    part3: Array.isArray(parsed.part3) ? parsed.part3 : []
+  };
+}
+
+// 2. Dùng AI Gemini tách Timestamp & Chuyên đề từ mô tả YouTube
 export async function parseTimestampsWithAI(apiKey, videoDesc) {
   if (!apiKey || !apiKey.trim()) {
     return parseTimestampsLocally(videoDesc);
@@ -104,7 +195,7 @@ Văn bản mô tả:
 ${videoDesc}`;
 
   try {
-    const raw = await callGeminiRaw(apiKey.trim(), prompt, true);
+    const raw = await callGeminiParts(apiKey.trim(), [{ text: prompt }], true);
     const cleaned = raw.replace(/```json/gi, "").replace(/```/g, "").trim();
     const arr = JSON.parse(cleaned);
     if (Array.isArray(arr) && arr.length > 0) return arr;
@@ -114,7 +205,7 @@ ${videoDesc}`;
   return parseTimestampsLocally(videoDesc);
 }
 
-// 2. Dùng AI Gemini nhận xét chi tiết bài làm của học sinh
+// 3. Dùng AI Gemini nhận xét chi tiết bài làm của học sinh
 export async function generateStudentAIFeedback(apiKey, resultRecord, wrongTopics) {
   const fallbackMsg = `• Điểm mạnh: Em đạt ${resultRecord.totalScore}/10 điểm (Phần I: ${resultRecord.scoreP1}đ, Phần II: ${resultRecord.scoreP2}đ, Phần III: ${resultRecord.scoreP3}đ). Tinh thần hoàn thành bài thi rất đáng khen!
 • Điểm cần khắc phục: ${wrongTopics.length > 0 ? "Em còn sai ở các chuyên đề: " + wrongTopics.join(", ") + "." : "Em đã làm đúng toàn bộ các câu hỏi!"}
@@ -137,7 +228,7 @@ Trình bày rõ 3 ý ngắn gọn bằng gạch đầu dòng:
 3. Lời khuyên ôn tập cụ thể (nhắc em xem video chữa từng câu ngay bên dưới). Không dùng ký hiệu toán vượt cấp THPT.`;
 
   try {
-    return await callGeminiRaw(apiKey.trim(), prompt, false);
+    return await callGeminiParts(apiKey.trim(), [{ text: prompt }], false);
   } catch (e) {
     return fallbackMsg;
   }

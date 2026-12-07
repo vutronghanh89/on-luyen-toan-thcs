@@ -2,7 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Custom scrollbar for exam answer panel */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

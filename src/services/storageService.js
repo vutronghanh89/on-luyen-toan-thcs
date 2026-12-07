@@ -1,6 +1,7 @@
 import { INITIAL_DATA } from "../data/initialData";
+import { fileToBase64 } from "./geminiService";
 
-const STORAGE_KEY = "THCS_CHAN_HUNG_EXAM_APP_V2";
+const STORAGE_KEY = "THCS_CHAN_HUNG_EXAM_APP_V3";
 
 export function loadAppState() {
   try {
@@ -36,8 +37,8 @@ export function resetAppState() {
   return INITIAL_DATA;
 }
 
-// Đồng bộ dữ liệu lên Google Sheets qua Google Apps Script Web App (nếu GV cấu hình URL)
-export async function syncWithGoogleSheets(gasUrl, action, payload) {
+// Đồng bộ trạng thái với Google Sheets qua Google Apps Script Web App
+export async function syncWithGoogleSheets(gasUrl, action, payload = null) {
   if (!gasUrl || !gasUrl.trim()) return null;
   try {
     const res = await fetch(gasUrl.trim(), {
@@ -47,7 +48,52 @@ export async function syncWithGoogleSheets(gasUrl, action, payload) {
     });
     return await res.json();
   } catch (e) {
-    console.warn("Đồng bộ Google Sheets tạm thời gián đoạn:", e);
+    console.warn("Đồng bộ Google Sheets:", e);
     return null;
   }
+}
+
+// Tải file Đề & file Đáp án từ Web lên Google Drive thông qua Google Apps Script API
+// Tự động tạo thư mục con, cấp quyền xem công khai cho HS và ghi link + đáp án vào Google Sheet
+export async function uploadExamFilesToGoogleDrive(gasUrl, examMeta, fileDeObj, fileDapAnObj) {
+  if (!gasUrl || !gasUrl.trim()) {
+    throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
+  }
+
+  let fileDePayload = null;
+  if (fileDeObj) {
+    fileDePayload = {
+      name: fileDeObj.name,
+      mimeType: fileDeObj.type || "application/pdf",
+      base64: await fileToBase64(fileDeObj)
+    };
+  }
+
+  let fileDapAnPayload = null;
+  if (fileDapAnObj) {
+    fileDapAnPayload = {
+      name: fileDapAnObj.name,
+      mimeType: fileDapAnObj.type || "application/pdf",
+      base64: await fileToBase64(fileDapAnObj)
+    };
+  }
+
+  const res = await fetch(gasUrl.trim(), {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({
+      action: "UPLOAD_EXAM_TO_DRIVE_AND_SHEET",
+      payload: {
+        ...examMeta,
+        fileDe: fileDePayload,
+        fileDapAn: fileDapAnPayload
+      }
+    })
+  });
+
+  const data = await res.json();
+  if (!data.success) {
+    throw new Error(data.error || data.message || "Lỗi tải file lên Google Drive!");
+  }
+  return data;
 }

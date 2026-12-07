@@ -1,10 +1,10 @@
-// Dữ liệu khởi tạo chuẩn hóa từ hệ thống Google Sheets cũ (Trường THCS Chấn Hưng)
+// Dữ liệu khởi tạo chuẩn hóa từ hệ thống Google Sheets (Trường THCS Chấn Hưng)
 export const INITIAL_DATA = {
   settings: {
     appTitle: "Ôn luyện vào 10 Toán 9 & KHTN",
     schoolName: "Trường THCS Chấn Hưng",
-    geminiApiKey: "", // Giáo viên nhập trong Cài đặt Admin (lưu an toàn trên trình duyệt)
-    gasApiUrl: "",    // URL Web App Google Apps Script để đồng bộ đa thiết bị (tùy chọn)
+    geminiApiKey: "", // Giáo viên nhập trong Tổng quan & API
+    gasApiUrl: "",    // URL Web App Google Apps Script (Code.gs) kết nối Drive + Sheets
     driveRootFolderId: "1VfZjkzlqgpmdVrEOpsheLjICUp8mBn8Y"
   },
   users: [
@@ -20,7 +20,7 @@ export const INITIAL_DATA = {
       phone: "0328634383",
       status: "Hoạt động",
       createdAt: "12/07/2026 08:00",
-      lastLoginAt: "07/12/2026 18:00",
+      lastLoginAt: "07/12/2026 19:00",
       totalTimeMinutes: 420,
       exercisesCompleted: 0,
       examsCompleted: 0
@@ -102,6 +102,7 @@ export const INITIAL_DATA = {
       thoiGian: 90,
       ngayTao: "18/09/2026",
       trangThai: "Đã tạo xong",
+      answerMode: "auto",
       videoId: "7JJ20IGIdhI",
       videoDesc: `1:48 Phần I: Câu 1 (Hình học - Góc với đường tròn)
 2:48 Phần I: Câu 2 (Hình học - Quay hình chữ nhật tạo hình trụ)
@@ -127,8 +128,8 @@ export const INITIAL_DATA = {
 1:37:49 Phần III: Câu 6 (Đại số - Bài toán thực tế điểm số thi tuyển dụng)`,
       pdfDeDriveId: "1_xnhs2dT3NGIp1BaJLr8YF9X7BncdFPAtrczDiQ0rzs",
       pdfDapAnDriveId: "1_xnhs2dT3NGIp1BaJLr8YF9X7BncdFPAtrczDiQ0rzs",
+      driveFolderUrl: "https://drive.google.com/drive/folders/1M4qe0ETd9jS8Vj5RlF0HdvI-MUQEkxOw",
       questions: [
-        // PHẦN I: 12 câu trắc nghiệm 4 lựa chọn
         { id: "P1_C1", part: 1, num: 1, topic: "Góc với đường tròn", answer: "A", timestampSec: 108 },
         { id: "P1_C2", part: 1, num: 2, topic: "Hình trụ", answer: "B", timestampSec: 168 },
         { id: "P1_C3", part: 1, num: 3, topic: "Vị trí tương đối hai đường tròn", answer: "D", timestampSec: 229 },
@@ -141,36 +142,16 @@ export const INITIAL_DATA = {
         { id: "P1_C10", part: 1, num: 10, topic: "Căn thức bậc hai", answer: "A", timestampSec: 676 },
         { id: "P1_C11", part: 1, num: 11, topic: "Hàm số y = ax^2", answer: "C", timestampSec: 692 },
         { id: "P1_C12", part: 1, num: 12, topic: "Xác suất", answer: "B", timestampSec: 797 },
-        // PHẦN II: 4 câu Đúng/Sai
         { id: "P2_C1", part: 2, num: 1, topic: "Rút gọn biểu thức chứa căn", answer: { a: "True", b: "False", c: "True", d: "True" }, timestampSec: 945 },
         { id: "P2_C2", part: 2, num: 2, topic: "Thống kê & Xác suất", answer: { a: "True", b: "True", c: "False", d: "True" }, timestampSec: 1351 },
         { id: "P2_C3", part: 2, num: 3, topic: "Đường tròn & Tiếp tuyến", answer: { a: "True", b: "False", c: "True", d: "False" }, timestampSec: 1844 },
         { id: "P2_C4", part: 2, num: 4, topic: "Phương trình bậc hai & Vi-ét", answer: { a: "True", b: "True", c: "False", d: "True" }, timestampSec: 2471 },
-        // PHẦN III: 6 câu Trả lời ngắn
         { id: "P3_C1", part: 3, num: 1, topic: "Hình nón", answer: "13", timestampSec: 2945 },
         { id: "P3_C2", part: 3, num: 2, topic: "Ứng dụng Parabol", answer: "4.5", timestampSec: 3174 },
         { id: "P3_C3", part: 3, num: 3, topic: "Hệ phương trình", answer: "-2", timestampSec: 4062 },
         { id: "P3_C4", part: 3, num: 4, topic: "Xác suất gieo xúc xắc", answer: "0.25", timestampSec: 4185 },
         { id: "P3_C5", part: 3, num: 5, topic: "Tỉ số lượng giác thực tế", answer: "46", timestampSec: 4809 },
         { id: "P3_C6", part: 3, num: 6, topic: "Giải bài toán bằng cách lập PT", answer: "85", timestampSec: 5869 }
-      ]
-    },
-    {
-      maDe: "DE1790220163693",
-      tenDe: "Đề số 2 - Ôn luyện vào 10 Hải Phòng (2026-2027)",
-      chuyenDe: "Tổng hợp Ôn thi vào 10",
-      thoiGian: 90,
-      ngayTao: "24/09/2026",
-      trangThai: "Đã tạo xong",
-      videoId: "7JJ20IGIdhI",
-      videoDesc: "0:00 Phần I: Câu 1\n5:15 Phần II: Câu 1\n15:30 Phần III: Câu 1",
-      pdfDeDriveId: "1_xnhs2dT3NGIp1BaJLr8YF9X7BncdFPAtrczDiQ0rzs",
-      pdfDapAnDriveId: "1_xnhs2dT3NGIp1BaJLr8YF9X7BncdFPAtrczDiQ0rzs",
-      questions: [
-        { id: "D2_P1_1", part: 1, num: 1, topic: "Đại số", answer: "C", timestampSec: 0 },
-        { id: "D2_P1_2", part: 1, num: 2, topic: "Hình học", answer: "B", timestampSec: 120 },
-        { id: "D2_P2_1", part: 2, num: 1, topic: "Hàm số & Đồ thị", answer: { a: "True", b: "False", c: "True", d: "False" }, timestampSec: 315 },
-        { id: "D2_P3_1", part: 3, num: 1, topic: "Hình học thực tế", answer: "12.5", timestampSec: 930 }
       ]
     }
   ],
