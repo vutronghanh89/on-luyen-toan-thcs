@@ -85,7 +85,11 @@ export default function App() {
     setAppState((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
       if (next.settings?.gasApiUrl) {
-        syncWithGoogleSheets(next.settings.gasApiUrl, "SAVE_STATE", next);
+        const safePayload = {
+          ...next,
+          settings: { ...next.settings, geminiApiKey: "" }
+        };
+        syncWithGoogleSheets(next.settings.gasApiUrl, "SAVE_STATE", safePayload);
       }
       return next;
     });

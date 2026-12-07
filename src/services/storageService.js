@@ -45,10 +45,20 @@ export function resetAppState() {
 }
 
 // Đồng bộ trạng thái với Google Sheets qua Google Apps Script Web App
+// Dùng GET có tham số chống cache cho GET_STATE để điện thoại luôn tải được ngay lập tức
 export async function syncWithGoogleSheets(gasUrl, action, payload = null) {
   if (!gasUrl || !gasUrl.trim()) return null;
+  const cleanUrl = gasUrl.trim();
   try {
-    const res = await fetch(gasUrl.trim(), {
+    if (action === "GET_STATE") {
+      const sep = cleanUrl.includes("?") ? "&" : "?";
+      const res = await fetch(`${cleanUrl}${sep}action=GET_STATE&t=${Date.now()}`, {
+        method: "GET",
+        cache: "no-store"
+      });
+      return await res.json();
+    }
+    const res = await fetch(cleanUrl, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ action, payload })
