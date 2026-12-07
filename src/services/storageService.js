@@ -11,8 +11,15 @@ export function loadAppState() {
       return INITIAL_DATA;
     }
     const parsed = JSON.parse(raw);
+    const pSet = parsed.settings || {};
     return {
-      settings: { ...INITIAL_DATA.settings, ...(parsed.settings || {}) },
+      settings: {
+        ...INITIAL_DATA.settings,
+        ...pSet,
+        gasApiUrl: pSet.gasApiUrl || INITIAL_DATA.settings.gasApiUrl,
+        geminiApiKey: pSet.geminiApiKey || INITIAL_DATA.settings.geminiApiKey,
+        driveRootFolderId: pSet.driveRootFolderId || INITIAL_DATA.settings.driveRootFolderId
+      },
       users: parsed.users || INITIAL_DATA.users,
       exams: parsed.exams || INITIAL_DATA.exams,
       lessons: parsed.lessons || INITIAL_DATA.lessons,

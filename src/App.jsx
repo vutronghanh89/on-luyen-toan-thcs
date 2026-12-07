@@ -104,10 +104,26 @@ export default function App() {
     return () => clearInterval(timer);
   }, [activeExam, timeLeftSec, submittedResult]);
 
-  // Xử lý đăng nhập
-  const handleLogin = (e) => {
+  // Xử lý đăng nhập (kéo dữ liệu mới nhất từ Google Sheets trước để không bao giờ ghi đè đề mới bằng dữ liệu cũ)
+  const handleLogin = async (e) => {
     e.preventDefault();
-    const u = appState.users.find(
+    let latestState = appState;
+    if (appState.settings.gasApiUrl) {
+      const res = await syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE");
+      if (res && res.success && res.data) {
+        latestState = {
+          ...res.data,
+          settings: {
+            ...appState.settings,
+            ...(res.data.settings || {}),
+            gasApiUrl: appState.settings.gasApiUrl
+          }
+        };
+        setAppState(latestState);
+      }
+    }
+
+    const u = latestState.users.find(
       (item) => item.username.trim().toLowerCase() === loginUsername.trim().toLowerCase() && item.password === loginPassword
     );
     if (!u) {
