@@ -44,8 +44,38 @@ export function resetAppState() {
   return INITIAL_DATA;
 }
 
+async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(gasUrl.trim(), {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(bodyObj),
+      signal: controller.signal
+    });
+    const rawText = await res.text();
+    let data = null;
+    try {
+      data = JSON.parse(rawText);
+    } catch (parseErr) {
+      if (rawText.includes("DriveApp") || rawText.includes("Authorization") || rawText.includes("accounts.google.com")) {
+        throw new Error("Apps Script chưa được cấp quyền DriveApp hoặc chưa triển khai bản mới!");
+      }
+      throw new Error("Phản hồi từ Google Apps Script không hợp lệ. Vui lòng kiểm tra lại URL triển khai!");
+    }
+    return data;
+  } catch (err) {
+    if (err.name === "AbortError") {
+      throw new Error("Kết nối tới Google Drive / Sheets quá thời gian chờ (55 giây). Vui lòng thử lại!");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Đồng bộ trạng thái với Google Sheets qua Google Apps Script Web App
-// Dùng GET có tham số chống cache cho GET_STATE để điện thoại luôn tải được ngay lập tức
 export async function syncWithGoogleSheets(gasUrl, action, payload = null) {
   if (!gasUrl || !gasUrl.trim()) return null;
   const cleanUrl = gasUrl.trim();
@@ -58,12 +88,7 @@ export async function syncWithGoogleSheets(gasUrl, action, payload = null) {
       });
       return await res.json();
     }
-    const res = await fetch(cleanUrl, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action, payload })
-    });
-    return await res.json();
+    return await postJsonToGasWithTimeout(cleanUrl, { action, payload }, 45000);
   } catch (e) {
     console.warn("Đồng bộ Google Sheets:", e);
     return null;
@@ -71,7 +96,6 @@ export async function syncWithGoogleSheets(gasUrl, action, payload = null) {
 }
 
 // Tải file Đề & file Đáp án từ Web lên Google Drive thông qua Google Apps Script API
-// Tự động tạo thư mục con, cấp quyền xem công khai cho HS và ghi link + đáp án vào Google Sheet
 export async function uploadExamFilesToGoogleDrive(gasUrl, examMeta, fileDeObj, fileDapAnObj) {
   if (!gasUrl || !gasUrl.trim()) {
     throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
@@ -95,27 +119,26 @@ export async function uploadExamFilesToGoogleDrive(gasUrl, examMeta, fileDeObj, 
     };
   }
 
-  const res = await fetch(gasUrl.trim(), {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({
+  const data = await postJsonToGasWithTimeout(
+    gasUrl,
+    {
       action: "UPLOAD_EXAM_TO_DRIVE_AND_SHEET",
       payload: {
         ...examMeta,
         fileDe: fileDePayload,
         fileDapAn: fileDapAnPayload
       }
-    })
-  });
+    },
+    60000
+  );
 
-  const data = await res.json();
-  if (!data.success) {
-    throw new Error(data.error || data.message || "Lỗi tải file lên Google Drive!");
+  if (!data || !data.success) {
+    throw new Error(data?.error || data?.message || "Lỗi tải file lên Google Drive!");
   }
   return data;
 }
 
-// Cập nhật thông tin đề thi (tên đề, video, mốc thời gian) và tải lại file Đề / Đáp án nếu giáo viên chọn file mới
+// Cập nhật đề thi: Ghi đè trường thay đổi (xóa file gốc trên Drive thay bằng file mới), giữ nguyên trường để trống
 export async function updateExamFilesInGoogleDrive(gasUrl, examMeta, fileDeObj, fileDapAnObj) {
   if (!gasUrl || !gasUrl.trim()) {
     throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
@@ -139,22 +162,21 @@ export async function updateExamFilesInGoogleDrive(gasUrl, examMeta, fileDeObj, 
     };
   }
 
-  const res = await fetch(gasUrl.trim(), {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({
+  const data = await postJsonToGasWithTimeout(
+    gasUrl,
+    {
       action: "UPDATE_EXAM_IN_DRIVE_AND_SHEET",
       payload: {
         ...examMeta,
         fileDe: fileDePayload,
         fileDapAn: fileDapAnPayload
       }
-    })
-  });
+    },
+    60000
+  );
 
-  const data = await res.json();
-  if (!data.success) {
-    throw new Error(data.error || data.message || "Lỗi cập nhật đề thi trên Google Drive & Sheets!");
+  if (!data || !data.success) {
+    throw new Error(data?.error || data?.message || "Lỗi cập nhật đề thi trên Google Drive & Sheets!");
   }
   return data;
 }

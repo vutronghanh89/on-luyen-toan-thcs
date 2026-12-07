@@ -3,10 +3,14 @@ const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-flash-lat
 
 export function extractYouTubeId(urlOrId) {
   if (!urlOrId) return "";
-  const trimmed = urlOrId.trim();
+  const trimmed = String(urlOrId).trim();
   if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
-  const match = trimmed.match(/(?:v=|youtu\.be\/|youtube\.com\/embed\/|shorts\/)([a-zA-Z0-9_-]{11})/);
-  return match ? match[1] : trimmed;
+  // Hỗ trợ đầy đủ: youtube.com/live/ID, youtu.be/ID, watch?v=ID, embed/ID, shorts/ID và cả link bị lặp tiền tố
+  const allMatches = [...trimmed.matchAll(/(?:v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/live\/|\/live\/|\/shorts\/|\/v\/)([a-zA-Z0-9_-]{11})/g)];
+  if (allMatches.length > 0) {
+    return allMatches[allMatches.length - 1][1];
+  }
+  return "";
 }
 
 export function normalizeDrivePreviewUrl(urlOrId) {
@@ -63,7 +67,7 @@ export function parseTimestampsLocally(description) {
         part: currentPart,
         num: parseInt(qMatch[1], 10),
         timestampSec: seconds,
-        topic: topicMatch ? topicMatch[1].trim() : "Ôn luyện tổng hợp"
+        topic: (topicMatch && !/^(trắc nghiệm|phần\s*[i123]|tự luận)/i.test(topicMatch[1].trim())) ? topicMatch[1].trim() : ""
       });
     }
   }

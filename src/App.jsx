@@ -16,6 +16,7 @@ import {
 import {
   extractYouTubeId,
   normalizeDrivePreviewUrl,
+  parseTimestampsLocally,
   parseTimestampsWithAI,
   generateStudentAIFeedback,
   extractAnswersFromFileWithAI
@@ -840,7 +841,8 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
     setEditingExam(exam);
     setEditTenDe(exam.tenDe || "");
     setEditThoiGian(exam.thoiGian || 90);
-    setEditVideoUrl(exam.videoId ? `https://www.youtube.com/watch?v=${exam.videoId}` : "");
+    const cleanVid = extractYouTubeId(exam.videoId || "");
+    setEditVideoUrl(cleanVid ? `https://www.youtube.com/watch?v=${cleanVid}` : "");
     setEditVideoDesc(exam.videoDesc || "");
     setEditFileDeObj(null);
     setEditFileDapAnObj(null);
@@ -849,36 +851,64 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
     setShowEditAnswers(false);
   };
 
+  const applyParsedTimestampsToList = (baseList, parsedItems) => {
+    if (!Array.isArray(parsedItems) || parsedItems.length === 0) return baseList;
+    return baseList.map((q) => {
+      const found = parsedItems.find((p) => p.part === q.part && p.num === q.num);
+      if (!found) return q;
+      return {
+        ...q,
+        timestampSec: Number(found.timestampSec) || 0,
+        topic: found.topic ? found.topic : q.topic
+      };
+    });
+  };
+
   const handleEditAutoParseTimestamps = async () => {
     if (!editVideoDesc.trim()) {
       showToast("Vui lòng dán nội dung mô tả mốc thời gian YouTube trước!", "error");
       return;
     }
     setIsEditParsingAI(true);
-    const parsed = await parseTimestampsWithAI(appState.settings.geminiApiKey, editVideoDesc);
-    setEditQuestions((prev) =>
-      prev.map((q) => {
-        const found = parsed.find((p) => p.part === q.part && p.num === q.num);
-        return found ? { ...q, timestampSec: found.timestampSec, topic: found.topic || q.topic } : q;
-      })
-    );
-    setIsEditParsingAI(false);
-    showToast(`Đã cập nhật mốc thời gian cho ${parsed.length} câu!`);
+    try {
+      const localParsed = parseTimestampsLocally(editVideoDesc);
+      const parsed = localParsed.length > 0
+        ? localParsed
+        : await parseTimestampsWithAI(appState.settings.geminiApiKey, editVideoDesc);
+      setEditQuestions((prev) => applyParsedTimestampsToList(prev, parsed));
+      showToast(`Đã tách và gắn mốc thời gian cho ${parsed.length} câu!`);
+    } catch (err) {
+      showToast(err.message || "Lỗi tách mốc thời gian!", "error");
+    } finally {
+      setIsEditParsingAI(false);
+    }
   };
 
   const handleUpdateExam = async (e) => {
     e.preventDefault();
     if (!editingExam) return;
-    if (!editTenDe.trim()) {
-      showToast("Vui lòng nhập tên đề thi!", "error");
-      return;
-    }
 
     setIsUpdatingExam(true);
     try {
+      // 1. Nguyên tắc: Ô nào có nhập/thay đổi -> ghi đè bản gốc; ô nào để trống -> giữ nguyên bản gốc
+      const finalTenDe = editTenDe.trim() ? editTenDe.trim() : editingExam.tenDe;
+      const parsedTime = Number(editThoiGian);
+      const finalThoiGian = (String(editThoiGian).trim() !== "" && parsedTime > 0)
+        ? parsedTime
+        : (editingExam.thoiGian || 90);
+
+      let finalVideoId = extractYouTubeId(editingExam.videoId || "");
+      if (editVideoUrl.trim() !== "") {
+        const extracted = extractYouTubeId(editVideoUrl);
+        if (!extracted) {
+          throw new Error("Link Video YouTube chưa đúng định dạng! Hãy dán link dạng https://youtu.be/... hoặc https://www.youtube.com/watch?v=...");
+        }
+        finalVideoId = extracted;
+      }
+
       let updatedQuestions = [...editQuestions];
 
-      // Nếu tải file đáp án mới và bật tự động đọc lại bằng Gemini AI
+      // 2. Nếu tải file đáp án mới và bật tự động đọc lại bằng Gemini AI
       if (editFileDapAnObj && editReReadAI) {
         const parsed = await extractAnswersFromFileWithAI(
           appState.settings.geminiApiKey,
@@ -933,23 +963,36 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
         }
       }
 
+      // 3. Nếu ô Mô tả mốc thời gian có nội dung -> tự động tách mốc thời gian & gán vào từng câu ngay cả khi chưa bấm nút tách trước đó
+      let finalVideoDesc = editingExam.videoDesc || "";
+      if (editVideoDesc.trim() !== "") {
+        finalVideoDesc = editVideoDesc.trim();
+        const localTs = parseTimestampsLocally(finalVideoDesc);
+        const parsedTs = localTs.length > 0
+          ? localTs
+          : (appState.settings.geminiApiKey ? await parseTimestampsWithAI(appState.settings.geminiApiKey, finalVideoDesc) : []);
+        updatedQuestions = applyParsedTimestampsToList(updatedQuestions, parsedTs);
+      }
+
       let finalPdfDeUrl = editingExam.pdfDeDriveId || "";
       let finalPdfDapAnUrl = editingExam.pdfDapAnDriveId || "";
       let finalFolderUrl = editingExam.driveFolderUrl || "";
-      const newVideoId = extractYouTubeId(editVideoUrl);
 
       if (appState.settings.gasApiUrl) {
         const upRes = await updateExamFilesInGoogleDrive(
           appState.settings.gasApiUrl,
           {
             maDe: editingExam.maDe,
-            tenDe: editTenDe.trim(),
+            tenDe: finalTenDe,
             chuyenDe: editingExam.chuyenDe || "Tổng hợp Ôn thi vào 10",
-            thoiGian: Number(editThoiGian) || 90,
-            videoId: newVideoId,
+            thoiGian: finalThoiGian,
+            videoId: finalVideoId,
+            videoDesc: finalVideoDesc,
             answerMode: editingExam.answerMode || "auto",
             driveRootFolderId: appState.settings.driveRootFolderId,
             driveFolderUrl: editingExam.driveFolderUrl || "",
+            oldPdfDeDriveId: editingExam.pdfDeDriveId || "",
+            oldPdfDapAnDriveId: editingExam.pdfDapAnDriveId || "",
             pdfDeDriveId: finalPdfDeUrl,
             pdfDapAnDriveId: finalPdfDapAnUrl,
             questions: updatedQuestions
@@ -970,10 +1013,10 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
           item.maDe === editingExam.maDe
             ? {
                 ...item,
-                tenDe: editTenDe.trim(),
-                thoiGian: Number(editThoiGian) || 90,
-                videoId: newVideoId,
-                videoDesc: editVideoDesc,
+                tenDe: finalTenDe,
+                thoiGian: finalThoiGian,
+                videoId: finalVideoId,
+                videoDesc: finalVideoDesc,
                 pdfDeDriveId: finalPdfDeUrl,
                 pdfDapAnDriveId: finalPdfDapAnUrl,
                 driveFolderUrl: finalFolderUrl,
@@ -984,11 +1027,12 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
       }));
 
       setEditingExam(null);
-      showToast("Đã cập nhật đề thi và đồng bộ Google Drive + Google Sheets!");
+      showToast("Đã cập nhật đề thi, thay thế file gốc trên Drive & đồng bộ Google Sheet!");
     } catch (err) {
       showToast(err.message || "Lỗi cập nhật đề thi!", "error");
+    } finally {
+      setIsUpdatingExam(false);
     }
-    setIsUpdatingExam(false);
   };
 
   const initQuestionsGrid = (c1 = countP1, c2 = countP2, c3 = countP3) => {
@@ -1124,6 +1168,12 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
     }
 
     let finalQuestions = questions.length > 0 ? questions : initQuestionsGrid();
+    if (videoDesc.trim() !== "") {
+      const localTs = parseTimestampsLocally(videoDesc.trim());
+      if (localTs.length > 0) {
+        finalQuestions = applyParsedTimestampsToList(finalQuestions, localTs);
+      }
+    }
 
     // Nếu giáo viên chọn "Tạo đáp án tự động" và có đính kèm file đáp án nhưng chưa bấm đọc trước
     if (answerMode === "auto" && fileDapAnObj) {
@@ -1651,15 +1701,18 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
             </div>
 
             <form onSubmit={handleUpdateExam} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+              <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800">
+                <strong>Quy tắc cập nhật:</strong> Ô nào bạn sửa hoặc tải tệp mới sẽ <strong>ghi đè và xóa tệp gốc</strong> trên Drive; ô nào để trống sẽ <strong>giữ nguyên như bản gốc</strong>.
+              </div>
+
               <div className="grid md:grid-cols-3 gap-3">
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-bold text-slate-800 mb-1">Tên đề mới *</label>
+                  <label className="block text-sm font-bold text-slate-800 mb-1">Tên đề mới (Bỏ trống nếu giữ nguyên)</label>
                   <input
                     type="text"
-                    required
                     value={editTenDe}
                     onChange={(e) => setEditTenDe(e.target.value)}
-                    placeholder="VD: Toán 9 - Cuối HKI - Đề số 1"
+                    placeholder={editingExam.tenDe || "Nhập tên đề mới..."}
                     className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -1669,18 +1722,19 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
                     type="number"
                     value={editThoiGian}
                     onChange={(e) => setEditThoiGian(e.target.value)}
+                    placeholder={String(editingExam.thoiGian || 90)}
                     className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-blue-600"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-800 mb-1">Link Video chữa bài (YouTube)</label>
+                <label className="block text-sm font-bold text-slate-800 mb-1">Link Video chữa bài YouTube (Bỏ trống nếu giữ nguyên)</label>
                 <input
                   type="text"
                   value={editVideoUrl}
                   onChange={(e) => setEditVideoUrl(e.target.value)}
-                  placeholder="https://youtube.com/..."
+                  placeholder="https://youtu.be/... hoặc https://www.youtube.com/watch?v=..."
                   className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-blue-600"
                 />
               </div>
