@@ -40,6 +40,9 @@ export default function App() {
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const initialSyncPromiseRef = useRef(null);
+  const lastSyncAtRef = useRef(0);
 
   // Tab điều hướng
   const [adminTab, setAdminTab] = useState("overview");
@@ -69,17 +72,24 @@ export default function App() {
     saveAppState(appState);
   }, [appState]);
 
-  // Tự động kéo dữ liệu mới nhất từ Google Sheets khi mở web nếu đã cấu hình gasApiUrl
+  // Tự động kéo dữ liệu mới nhất từ Google Sheets khi mở web (và tái sử dụng kết quả này khi bấm Đăng nhập)
   useEffect(() => {
     if (appState.settings.gasApiUrl) {
-      syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE").then((res) => {
+      const p = syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE", null, 7000).then((res) => {
         if (res && res.success && res.data) {
+          lastSyncAtRef.current = Date.now();
           setAppState((prev) => ({
             ...res.data,
             settings: { ...prev.settings, ...(res.data.settings || {}), gasApiUrl: prev.settings.gasApiUrl }
           }));
         }
+        return res;
+      }).finally(() => {
+        if (initialSyncPromiseRef.current === p) {
+          initialSyncPromiseRef.current = null;
+        }
       });
+      initialSyncPromiseRef.current = p;
     }
   }, []);
 
@@ -110,45 +120,57 @@ export default function App() {
     return () => clearInterval(timer);
   }, [activeExam, timeLeftSec, submittedResult]);
 
-  // Xử lý đăng nhập (kéo dữ liệu mới nhất từ Google Sheets trước để không bao giờ ghi đè đề mới bằng dữ liệu cũ)
+  // Xử lý đăng nhập nhanh: tận dụng dữ liệu vừa tải lúc mở trang, tránh gọi trùng lặp gây chờ lâu
   const handleLogin = async (e) => {
     e.preventDefault();
-    let latestState = appState;
-    if (appState.settings.gasApiUrl) {
-      const res = await syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE");
-      if (res && res.success && res.data) {
-        latestState = {
-          ...res.data,
-          settings: {
-            ...appState.settings,
-            ...(res.data.settings || {}),
-            gasApiUrl: appState.settings.gasApiUrl
-          }
-        };
-        setAppState(latestState);
+    if (isLoggingIn) return;
+    setIsLoggingIn(true);
+    try {
+      let latestState = appState;
+      if (appState.settings.gasApiUrl) {
+        let res = null;
+        if (initialSyncPromiseRef.current) {
+          res = await initialSyncPromiseRef.current;
+        } else if (Date.now() - lastSyncAtRef.current > 15000) {
+          res = await syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE", null, 5000);
+        }
+        if (res && res.success && res.data) {
+          lastSyncAtRef.current = Date.now();
+          latestState = {
+            ...res.data,
+            settings: {
+              ...appState.settings,
+              ...(res.data.settings || {}),
+              gasApiUrl: appState.settings.gasApiUrl
+            }
+          };
+          setAppState(latestState);
+        }
       }
-    }
 
-    const u = latestState.users.find(
-      (item) => item.username.trim().toLowerCase() === loginUsername.trim().toLowerCase() && item.password === loginPassword
-    );
-    if (!u) {
-      setLoginError("Sai tên đăng nhập hoặc mật khẩu!");
-      return;
+      const u = latestState.users.find(
+        (item) => item.username.trim().toLowerCase() === loginUsername.trim().toLowerCase() && item.password === loginPassword
+      );
+      if (!u) {
+        setLoginError("Sai tên đăng nhập hoặc mật khẩu!");
+        return;
+      }
+      if (u.status !== "Hoạt động") {
+        setLoginError("Tài khoản của bạn đang bị khóa. Vui lòng liên hệ giáo viên!");
+        return;
+      }
+      setLoginError("");
+      const nowStr = new Date().toLocaleString("vi-VN");
+      updateStateAndSync((prev) => ({
+        ...prev,
+        users: prev.users.map((item) => (item.id === u.id ? { ...item, lastLoginAt: nowStr } : item))
+      }));
+      setCurrentUser({ ...u, lastLoginAt: nowStr });
+      setActiveExam(null);
+      setSubmittedResult(null);
+    } finally {
+      setIsLoggingIn(false);
     }
-    if (u.status !== "Hoạt động") {
-      setLoginError("Tài khoản của bạn đang bị khóa. Vui lòng liên hệ giáo viên!");
-      return;
-    }
-    setLoginError("");
-    const nowStr = new Date().toLocaleString("vi-VN");
-    updateStateAndSync((prev) => ({
-      ...prev,
-      users: prev.users.map((item) => (item.id === u.id ? { ...item, lastLoginAt: nowStr } : item))
-    }));
-    setCurrentUser({ ...u, lastLoginAt: nowStr });
-    setActiveExam(null);
-    setSubmittedResult(null);
   };
 
   const handleLogout = () => {
@@ -334,10 +356,20 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-lg shadow-emerald-200 transition flex items-center justify-center gap-2"
+              disabled={isLoggingIn}
+              className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold rounded-xl shadow-lg shadow-emerald-200 transition flex items-center justify-center gap-2"
             >
-              <ShieldCheck className="w-5 h-5" />
-              Đăng nhập hệ thống
+              {isLoggingIn ? (
+                <>
+                  <RefreshCw className="w-5 h-5 animate-spin" />
+                  Đang đồng bộ & đăng nhập...
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-5 h-5" />
+                  Đăng nhập hệ thống
+                </>
+              )}
             </button>
 
             <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1.5">

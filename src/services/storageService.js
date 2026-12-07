@@ -76,17 +76,24 @@ async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000) {
 }
 
 // Đồng bộ trạng thái với Google Sheets qua Google Apps Script Web App
-export async function syncWithGoogleSheets(gasUrl, action, payload = null) {
+export async function syncWithGoogleSheets(gasUrl, action, payload = null, timeoutMs = 6000) {
   if (!gasUrl || !gasUrl.trim()) return null;
   const cleanUrl = gasUrl.trim();
   try {
     if (action === "GET_STATE") {
-      const sep = cleanUrl.includes("?") ? "&" : "?";
-      const res = await fetch(`${cleanUrl}${sep}action=GET_STATE&t=${Date.now()}`, {
-        method: "GET",
-        cache: "no-store"
-      });
-      return await res.json();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const sep = cleanUrl.includes("?") ? "&" : "?";
+        const res = await fetch(`${cleanUrl}${sep}action=GET_STATE&t=${Date.now()}`, {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal
+        });
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
     }
     return await postJsonToGasWithTimeout(cleanUrl, { action, payload }, 45000);
   } catch (e) {
