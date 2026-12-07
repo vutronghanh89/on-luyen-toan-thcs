@@ -80,6 +80,12 @@ export default function App() {
           lastSyncAtRef.current = Date.now();
           setAppState((prev) => ({
             ...res.data,
+            exams: Array.isArray(res.data.exams)
+              ? res.data.exams.map((ex) => ({
+                  ...ex,
+                  videoId: extractYouTubeId(ex.videoId || ex.videoUrl || "") || ex.videoId || ""
+                }))
+              : prev.exams,
             settings: { ...prev.settings, ...(res.data.settings || {}), gasApiUrl: prev.settings.gasApiUrl }
           }));
         }
@@ -138,6 +144,12 @@ export default function App() {
           lastSyncAtRef.current = Date.now();
           latestState = {
             ...res.data,
+            exams: Array.isArray(res.data.exams)
+              ? res.data.exams.map((ex) => ({
+                  ...ex,
+                  videoId: extractYouTubeId(ex.videoId || ex.videoUrl || "") || ex.videoId || ""
+                }))
+              : appState.exams,
             settings: {
               ...appState.settings,
               ...(res.data.settings || {}),
@@ -583,7 +595,7 @@ export default function App() {
       <main className="max-w-7xl w-full mx-auto px-4 py-6 flex-1">
         {activeExam ? (
           <StudentExamWorkspace
-            exam={activeExam}
+            exam={appState.exams.find((e) => e.maDe === activeExam.maDe) || activeExam}
             studentAnswers={studentAnswers}
             setStudentAnswers={setStudentAnswers}
             timeLeftSec={timeLeftSec}
@@ -2673,6 +2685,7 @@ function StudentExamWorkspace({
     ? normalizeDrivePreviewUrl(exam.pdfDapAnDriveId || exam.pdfDeDriveId)
     : normalizeDrivePreviewUrl(exam.pdfDeDriveId);
 
+  const resolvedVideoId = extractYouTubeId(exam.videoId || exam.videoUrl || "");
   const part1Qs = exam.questions.filter((q) => q.part === 1);
   const part2Qs = exam.questions.filter((q) => q.part === 2);
   const part3Qs = exam.questions.filter((q) => q.part === 3);
@@ -2855,12 +2868,13 @@ function StudentExamWorkspace({
                         )}
                       </div>
 
-                      {exam.videoId && (
+                      {resolvedVideoId && (
                         <button
+                          type="button"
                           onClick={() =>
-                            openVideoAt(`Chữa Phần ${item.part} - Câu ${item.num} (${item.topic})`, exam.videoId, item.timestampSec)
+                            openVideoAt(`Chữa Phần ${item.part} - Câu ${item.num} (${item.topic})`, resolvedVideoId, item.timestampSec)
                           }
-                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center gap-1 shrink-0 shadow-sm"
+                          className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center gap-1 shrink-0 shadow-sm self-start sm:self-center"
                         >
                           <Play className="w-3 h-3" /> Video ({formatSeconds(item.timestampSec)})
                         </button>
