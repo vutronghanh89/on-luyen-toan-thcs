@@ -4109,10 +4109,43 @@ function StudentExamWorkspace({
     ? normalizeDrivePreviewUrl(exam.pdfDapAnDriveId || exam.pdfDeDriveId)
     : normalizeDrivePreviewUrl(exam.pdfDeDriveId);
 
+  const [part3Bubbles, setPart3Bubbles] = useState({});
   const resolvedVideoId = extractYouTubeId(exam.videoId || exam.videoUrl || "");
   const part1Qs = exam.questions.filter((q) => q.part === 1);
   const part2Qs = exam.questions.filter((q) => q.part === 2);
   const part3Qs = exam.questions.filter((q) => q.part === 3);
+
+  const getPart3Cols = (qId) => {
+    const raw = studentAnswers[qId];
+    if (!raw) return ["", "", "", ""];
+    if (part3Bubbles[qId] && part3Bubbles[qId].join("") === raw) {
+      return part3Bubbles[qId];
+    }
+    const chars = String(raw).slice(0, 4).split("");
+    return [chars[0] || "", chars[1] || "", chars[2] || "", chars[3] || ""];
+  };
+
+  const togglePart3Bubble = (qId, colIdx, ch) => {
+    const curCols = [...getPart3Cols(qId)];
+    curCols[colIdx] = curCols[colIdx] === ch ? "" : ch;
+    const joined = curCols.join("");
+    setPart3Bubbles((prev) => ({ ...prev, [qId]: curCols }));
+    setStudentAnswers((prev) => {
+      const next = { ...prev };
+      if (joined) next[qId] = joined;
+      else delete next[qId];
+      return next;
+    });
+  };
+
+  const clearPart3Question = (qId) => {
+    setPart3Bubbles((prev) => ({ ...prev, [qId]: ["", "", "", ""] }));
+    setStudentAnswers((prev) => {
+      const next = { ...prev };
+      delete next[qId];
+      return next;
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -4309,105 +4342,257 @@ function StudentExamWorkspace({
               </div>
             </div>
           ) : (
-            <div className="space-y-6">
+            <div className="border-2 border-slate-400 rounded-xl overflow-hidden bg-white select-none">
+              {/* PHẦN I - PHIẾU TÔ TRẮC NGHIỆM 4 PHƯƠNG ÁN */}
               {part1Qs.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="font-bold text-sm text-emerald-800 bg-emerald-50 px-3 py-2 rounded-xl">
-                    Phần I. Trắc nghiệm nhiều phương án lựa chọn (0,25đ / câu)
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {part1Qs.map((q) => (
-                      <div key={q.id} className="p-2.5 rounded-xl border border-slate-200 flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-700">Câu {q.num}</span>
-                        <div className="flex gap-1">
-                          {["A", "B", "C", "D"].map((opt) => (
-                            <button
-                              key={opt}
-                              type="button"
-                              onClick={() => setStudentAnswers((prev) => ({ ...prev, [q.id]: opt }))}
-                              className={`w-7 h-7 rounded-lg text-xs font-bold transition ${
-                                studentAnswers[q.id] === opt
-                                  ? "bg-teal-600 text-white shadow-sm"
-                                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                              }`}
-                            >
-                              {opt}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
+                <div>
+                  <div className="bg-slate-200/90 border-b border-slate-400 px-3 py-1.5 flex items-center justify-between">
+                    <h3 className="font-extrabold text-sm tracking-wide text-slate-900 uppercase">
+                      PHẦN I
+                    </h3>
+                    <span className="text-[11px] font-semibold text-slate-600">0,25đ / câu</span>
                   </div>
-                </div>
-              )}
-
-              {part2Qs.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="font-bold text-sm text-sky-800 bg-sky-50 px-3 py-2 rounded-xl">
-                    Phần II. Trắc nghiệm Đúng / Sai (Tối đa 1,0đ / câu)
-                  </h3>
-                  <div className="space-y-2.5">
-                    {part2Qs.map((q) => {
-                      const cur = studentAnswers[q.id] || {};
-                      return (
-                        <div key={q.id} className="p-3 rounded-xl border border-slate-200 space-y-2">
-                          <p className="text-xs font-bold text-slate-800">Câu {q.num}</p>
-                          <div className="grid grid-cols-2 gap-2">
-                            {["a", "b", "c", "d"].map((sub) => (
-                              <div key={sub} className="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg">
-                                <span className="text-xs font-bold uppercase text-slate-600">Ý {sub})</span>
-                                <div className="flex gap-1">
+                  <div className="p-2.5">
+                    <div className="border border-slate-400 bg-white px-3 py-2.5">
+                      <div className="grid grid-cols-[2.25rem_repeat(4,minmax(0,1fr))] items-center text-center pb-1.5">
+                        <span />
+                        {["A", "B", "C", "D"].map((opt) => (
+                          <span key={opt} className="text-xs font-bold text-slate-700">
+                            {opt}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="space-y-1.5">
+                        {part1Qs.map((q) => (
+                          <div
+                            key={q.id}
+                            className="grid grid-cols-[2.25rem_repeat(4,minmax(0,1fr))] items-center"
+                          >
+                            <span className="text-xs font-extrabold text-slate-900 text-right pr-2.5">
+                              {q.num}
+                            </span>
+                            {["A", "B", "C", "D"].map((opt) => {
+                              const isSelected = studentAnswers[q.id] === opt;
+                              return (
+                                <div key={opt} className="flex justify-center">
                                   <button
                                     type="button"
+                                    aria-label={`Câu ${q.num} - Phương án ${opt}`}
                                     onClick={() =>
-                                      setStudentAnswers((prev) => ({ ...prev, [q.id]: { ...cur, [sub]: "True" } }))
+                                      setStudentAnswers((prev) => {
+                                        const next = { ...prev };
+                                        if (next[q.id] === opt) delete next[q.id];
+                                        else next[q.id] = opt;
+                                        return next;
+                                      })
                                     }
-                                    className={`px-2 py-0.5 rounded text-xs font-bold ${
-                                      cur[sub] === "True" ? "bg-teal-600 text-white" : "bg-white border border-slate-200 text-slate-600"
+                                    className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-[1.5px] transition-all flex items-center justify-center ${
+                                      isSelected
+                                        ? "bg-slate-900 border-slate-900 shadow-inner scale-105"
+                                        : "bg-white border-slate-500 hover:border-slate-900 hover:bg-slate-100"
                                     }`}
-                                  >
-                                    Đúng
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setStudentAnswers((prev) => ({ ...prev, [q.id]: { ...cur, [sub]: "False" } }))
-                                    }
-                                    className={`px-2 py-0.5 rounded text-xs font-bold ${
-                                      cur[sub] === "False" ? "bg-rose-600 text-white" : "bg-white border border-slate-200 text-slate-600"
-                                    }`}
-                                  >
-                                    Sai
-                                  </button>
+                                  />
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
-                        </div>
-                      );
-                    })}
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
 
+              {/* PHẦN II - PHIẾU TÔ TRẮC NGHIỆM ĐÚNG / SAI */}
+              {part2Qs.length > 0 && (
+                <div>
+                  <div className="bg-slate-200/90 border-y border-slate-400 px-3 py-1.5 flex items-center justify-between">
+                    <h3 className="font-extrabold text-sm tracking-wide text-slate-900 uppercase">
+                      PHẦN II
+                    </h3>
+                    <span className="text-[11px] font-semibold text-slate-600">Tối đa 1,0đ / câu</span>
+                  </div>
+                  <div className="p-2.5">
+                    <div className="border border-slate-400 bg-white grid grid-cols-2">
+                      {part2Qs.map((q, idx) => {
+                        const cur = studentAnswers[q.id] || {};
+                        const isLeftCol = idx % 2 === 0;
+                        const isLastRow = idx >= part2Qs.length - (part2Qs.length % 2 === 0 ? 2 : 1);
+                        return (
+                          <div
+                            key={q.id}
+                            className={`px-2.5 py-2.5 ${isLeftCol ? "border-r border-slate-400" : ""} ${
+                              !isLastRow ? "border-b border-slate-400" : ""
+                            }`}
+                          >
+                            <p className="text-xs font-extrabold text-slate-900 text-center mb-1">
+                              Câu {q.num}
+                            </p>
+                            <div className="grid grid-cols-[1.65rem_1fr_1fr] items-center text-center text-[11px] font-bold text-slate-800 pb-1">
+                              <span />
+                              <span>Đúng</span>
+                              <span>Sai</span>
+                            </div>
+                            <div className="space-y-1.5">
+                              {["a", "b", "c", "d"].map((sub) => (
+                                <div
+                                  key={sub}
+                                  className="grid grid-cols-[1.65rem_1fr_1fr] items-center"
+                                >
+                                  <span className="text-xs font-bold text-slate-900 text-right pr-1.5">
+                                    {sub})
+                                  </span>
+                                  <div className="flex justify-center">
+                                    <button
+                                      type="button"
+                                      aria-label={`Câu ${q.num} ý ${sub} Đúng`}
+                                      onClick={() =>
+                                        setStudentAnswers((prev) => {
+                                          const prevQ = prev[q.id] || {};
+                                          const nextQ = { ...prevQ };
+                                          if (nextQ[sub] === "True") delete nextQ[sub];
+                                          else nextQ[sub] = "True";
+                                          return { ...prev, [q.id]: nextQ };
+                                        })
+                                      }
+                                      className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-[1.5px] transition-all ${
+                                        cur[sub] === "True"
+                                          ? "bg-slate-900 border-slate-900 shadow-inner scale-105"
+                                          : "bg-white border-slate-500 hover:border-slate-900 hover:bg-slate-100"
+                                      }`}
+                                    />
+                                  </div>
+                                  <div className="flex justify-center">
+                                    <button
+                                      type="button"
+                                      aria-label={`Câu ${q.num} ý ${sub} Sai`}
+                                      onClick={() =>
+                                        setStudentAnswers((prev) => {
+                                          const prevQ = prev[q.id] || {};
+                                          const nextQ = { ...prevQ };
+                                          if (nextQ[sub] === "False") delete nextQ[sub];
+                                          else nextQ[sub] = "False";
+                                          return { ...prev, [q.id]: nextQ };
+                                        })
+                                      }
+                                      className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-[1.5px] transition-all ${
+                                        cur[sub] === "False"
+                                          ? "bg-slate-900 border-slate-900 shadow-inner scale-105"
+                                          : "bg-white border-slate-500 hover:border-slate-900 hover:bg-slate-100"
+                                      }`}
+                                    />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PHẦN III - PHIẾU TÔ TRẢ LỜI NGẮN (4 CỘT) */}
               {part3Qs.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="font-bold text-sm text-amber-800 bg-amber-50 px-3 py-2 rounded-xl">
-                    Phần III. Trắc nghiệm trả lời ngắn (0,5đ / câu)
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {part3Qs.map((q) => (
-                      <div key={q.id} className="p-2.5 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-700 shrink-0">Câu {q.num}:</span>
-                        <input
-                          type="text"
-                          value={studentAnswers[q.id] || ""}
-                          onChange={(e) => setStudentAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
-                          placeholder="Nhập số..."
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-teal-800 focus:border-teal-500 outline-none"
-                        />
-                      </div>
-                    ))}
+                <div>
+                  <div className="bg-slate-200/90 border-y border-slate-400 px-3 py-1.5 flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <h3 className="font-extrabold text-sm tracking-wide text-slate-900 uppercase">
+                        PHẦN III
+                      </h3>
+                      <span className="inline-block w-3 h-3 bg-slate-900" aria-hidden="true" />
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-600">0,5đ / câu</span>
+                  </div>
+                  <div className="p-2.5">
+                    <div className="border border-slate-400 bg-white grid grid-cols-2">
+                      {part3Qs.map((q, idx) => {
+                        const cols = getPart3Cols(q.id);
+                        const hasAny = cols.some((c) => c !== "");
+                        const isLeftCol = idx % 2 === 0;
+                        const isLastRow = idx >= part3Qs.length - (part3Qs.length % 2 === 0 ? 2 : 1);
+                        const part3Rows = [
+                          { label: "-", allowedCols: [true, false, false, false] },
+                          { label: ",", allowedCols: [false, true, true, false] },
+                          ...["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => ({
+                            label: d,
+                            allowedCols: [true, true, true, true]
+                          }))
+                        ];
+
+                        return (
+                          <div
+                            key={q.id}
+                            className={`px-2 py-2.5 ${isLeftCol ? "border-r border-slate-400" : ""} ${
+                              !isLastRow ? "border-b border-slate-400" : ""
+                            }`}
+                          >
+                            <div className="flex items-center justify-between px-1 mb-1">
+                              <span className="text-xs font-extrabold text-slate-900">
+                                Câu {q.num}
+                              </span>
+                              {hasAny && (
+                                <button
+                                  type="button"
+                                  onClick={() => clearPart3Question(q.id)}
+                                  className="text-[10px] font-bold text-rose-600 hover:underline"
+                                >
+                                  Xóa
+                                </button>
+                              )}
+                            </div>
+
+                            {/* 4 ô hiển thị ký tự đã tô tương ứng 4 cột */}
+                            <div className="grid grid-cols-[1.1rem_repeat(4,minmax(0,1fr))] gap-1 items-center mb-1.5">
+                              <span />
+                              {[0, 1, 2, 3].map((colIdx) => (
+                                <div
+                                  key={colIdx}
+                                  className="h-6 border border-slate-400 bg-slate-50 rounded text-center text-xs font-extrabold text-slate-900 flex items-center justify-center"
+                                >
+                                  {cols[colIdx]}
+                                </div>
+                              ))}
+                            </div>
+
+                            {/* Lưới tô 12 hàng x 4 cột chuẩn phiếu OMR */}
+                            <div className="space-y-1">
+                              {part3Rows.map((row) => (
+                                <div
+                                  key={row.label}
+                                  className="grid grid-cols-[1.1rem_repeat(4,minmax(0,1fr))] gap-1 items-center"
+                                >
+                                  <span className="text-[11px] font-extrabold text-slate-900 text-right pr-1 leading-none">
+                                    {row.label}
+                                  </span>
+                                  {[0, 1, 2, 3].map((colIdx) => {
+                                    if (!row.allowedCols[colIdx]) {
+                                      return <span key={colIdx} className="w-5 h-5 sm:w-6 sm:h-6 mx-auto" />;
+                                    }
+                                    const isSelected = cols[colIdx] === row.label;
+                                    return (
+                                      <div key={colIdx} className="flex justify-center">
+                                        <button
+                                          type="button"
+                                          aria-label={`Câu ${q.num} cột ${colIdx + 1} ký tự ${row.label}`}
+                                          onClick={() => togglePart3Bubble(q.id, colIdx, row.label)}
+                                          className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border-[1.5px] transition-all ${
+                                            isSelected
+                                              ? "bg-slate-900 border-slate-900 shadow-inner scale-105"
+                                              : "bg-white border-slate-500 hover:border-slate-900 hover:bg-slate-100"
+                                          }`}
+                                        />
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               )}
