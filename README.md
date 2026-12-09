@@ -1,13 +1,19 @@
-# Hệ Thống Ôn Luyện Toán & KHTN THCS (Phiên bản 3.0)
-## Tích hợp GitHub + Google Drive API + Google Sheets + YouTube Timestamp + Gemini AI
+# Hệ thống Ôn luyện & Thi Trắc nghiệm Trực tuyến (GDPT 2018)
 
-### Điểm nâng cấp chính ở phiên bản 3.0:
-1. **API Google Drive & Google Sheets tự động (`backend_google_sheets/Code.gs`)**:
-   - Khi giáo viên chọn tệp **Đề thi** và **Đáp án** (`.pdf` hoặc `.docx`) từ giao diện web và bấm **Lưu & Tải lên**, hệ thống tự động tạo thư mục con trên Google Drive, lưu tệp (tự chuyển `.docx` sang `.pdf` để hiển thị sắc nét), bật quyền xem công khai cho học sinh và **tự động ghi đường dẫn Drive + danh sách đáp án vào Google Sheet** (`DanhSachDe` và `DapAnChuan`).
-2. **Hai chế độ tạo đáp án linh hoạt**:
-   - **🤖 Tự động (Gemini AI đọc bảng đáp án)**: AI tự động đọc trực tiếp file PDF / ảnh chụp bảng đáp án để trích xuất toàn bộ đáp án Phần I (A/B/C/D), Phần II (Đúng/Sai 4 ý a, b, c, d), Phần III (Trả lời ngắn) và lưu vào Google Sheet.
-   - **✍️ Thủ công**: Giáo viên tự chọn/nhập đáp án trực tiếp trên lưới 3 phần hoặc chỉnh sửa lại sau khi AI đọc tự động.
+Ứng dụng web luyện thi trắc nghiệm trực tuyến tích hợp **Phiếu tô trắc nghiệm OMR chuẩn Bộ GD&ĐT**, tự động lưu trữ Google Drive + Google Sheets và bóc tách đáp án / nhận xét học sinh bằng Gemini AI.
 
-### Cập nhật phiên bản 4.2:
-- **Tab `ChuyenDe` tự động trên Google Sheets**: Lưu trữ đầy đủ 9 trường (`MaCD`, `TenChuyenDe`, `MoTa`, `LinkVideo_Youtube`, `LinkTaiLieu_Drive`, `ThuMucDrive_URL`, `TenFileTaiLieu`, `NgayTao`, `TrangThai`), đồng bộ 2 chiều giữa Web App và Google Sheet.
-- **Tải trực tiếp tài liệu Chuyên đề (`.pdf` / `.docx`) lên Google Drive**: Tự động tạo thư mục `ChuyenDe - TaiLieu`, chuyển `.docx` sang `.pdf` xem trực tiếp, hỗ trợ chỉnh sửa/thay thế file và dọn rác tự động trên Drive.
+## Tính năng chính
+- **Phiếu tô trắc nghiệm OMR 3 phần (`OpticalAnswerSheet.jsx`)**:
+  - **Phần I**: Tô tròn A, B, C, D trực quan (bấm lại để tẩy).
+  - **Phần II**: Bảng tô Đúng / Sai cho từng ý `a)`, `b)`, `c)`, `d)` chấm điểm lũy tiến theo Công văn 7991/BGDĐT-GDTrH.
+  - **Phần III**: Lưới tô OMR 4 cột (`-`, `,`, `0`–`9`) đồng bộ 2 chiều với ô nhập nhanh.
+  - **Kiểm tra & Cảnh báo thông minh trước khi nộp bài**: Phát hiện câu/ý bỏ trống và cảnh báo lỗi tô sai quy cách ở Phần III (tô cách quãng, tô lệch sang phải bỏ trống cột 1, dấu `-` hoặc `,` đặt sai vị trí).
+- **Đồng bộ Google Sheets & Google Drive**: Tự động nạp danh sách tài khoản học sinh, đề thi, chuyên đề và lưu điểm thi.
+- **Video chữa từng câu & Nhận xét AI**: Bấm xem video YouTube nhảy đúng mốc giây của từng câu làm sai.
+
+## Hướng dẫn chạy & triển khai
+```bash
+npm install
+npm run dev
+```
+Đưa toàn bộ mã nguồn lên GitHub và kết nối với **Cloudflare Pages** (`Build command: npm run build`, `Output directory: dist`).
