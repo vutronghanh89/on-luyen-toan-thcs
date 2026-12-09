@@ -12,10 +12,7 @@ import {
   resetAppState,
   syncWithGoogleSheets,
   uploadExamFilesToGoogleDrive,
-  updateExamFilesInGoogleDrive,
-  uploadTopicFileToGoogleDrive,
-  updateTopicInGoogleDrive,
-  deleteTopicFromGoogleDrive
+  updateExamFilesInGoogleDrive
 } from "./services/storageService";
 import {
   extractYouTubeId,
@@ -1060,7 +1057,8 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
         ? parsedTime
         : (editingExam.thoiGian || 90);
 
-      let finalVideoId = extractYouTubeId(editingExam.videoId || "");
+      // Cho phép xóa trắng ô Link Video YouTube để gỡ bỏ video khỏi đề
+      let finalVideoId = "";
       if (editVideoUrl.trim() !== "") {
         const extracted = extractYouTubeId(editVideoUrl);
         if (!extracted) {
@@ -1126,15 +1124,17 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
         }
       }
 
-      // 3. Nếu ô Mô tả mốc thời gian có nội dung -> tự động tách mốc thời gian & gán vào từng câu ngay cả khi chưa bấm nút tách trước đó
-      let finalVideoDesc = editingExam.videoDesc || "";
-      if (editVideoDesc.trim() !== "") {
+      // 3. Xử lý Mô tả mốc thời gian (xóa trắng hoặc gỡ video sẽ xóa luôn mốc thời gian)
+      let finalVideoDesc = "";
+      if (finalVideoId && editVideoDesc.trim() !== "") {
         finalVideoDesc = editVideoDesc.trim();
         const localTs = parseTimestampsLocally(finalVideoDesc);
         const parsedTs = localTs.length > 0
           ? localTs
           : (appState.settings.geminiApiKey ? await parseTimestampsWithAI(appState.settings.geminiApiKey, finalVideoDesc) : []);
         updatedQuestions = applyParsedTimestampsToList(updatedQuestions, parsedTs);
+      } else {
+        updatedQuestions = updatedQuestions.map((q) => ({ ...q, timestampSec: 0 }));
       }
 
       let finalPdfDeUrl = editingExam.pdfDeDriveId || "";
@@ -1183,6 +1183,7 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
                 tenDe: finalTenDe,
                 thoiGian: finalThoiGian,
                 videoId: finalVideoId,
+                youtubeUrl: finalVideoId ? `https://www.youtube.com/watch?v=${finalVideoId}` : "",
                 videoDesc: finalVideoDesc,
                 pdfDeDriveId: finalPdfDeUrl,
                 pdfDapAnDriveId: finalPdfDapAnUrl,
@@ -1904,14 +1905,30 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-800 mb-1">Link Video chữa bài YouTube (Bỏ trống nếu giữ nguyên)</label>
-                <input
-                  type="text"
-                  value={editVideoUrl}
-                  onChange={(e) => setEditVideoUrl(e.target.value)}
-                  placeholder="https://youtu.be/... hoặc https://www.youtube.com/watch?v=..."
-                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-blue-600"
-                />
+                <label className="block text-sm font-bold text-slate-800 mb-1">
+                  Link Video chữa bài YouTube (Xóa trắng ô này để gỡ bỏ video)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={editVideoUrl}
+                    onChange={(e) => setEditVideoUrl(e.target.value)}
+                    placeholder="https://youtu.be/... hoặc https://www.youtube.com/watch?v=..."
+                    className="flex-1 px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-blue-600"
+                  />
+                  {editVideoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditVideoUrl("");
+                        setEditVideoDesc("");
+                      }}
+                      className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold whitespace-nowrap"
+                    >
+                      Xóa link
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -2219,194 +2236,30 @@ function AdminTopicsTab({ appState, updateStateAndSync, showToast, openVideoAt }
   const [description, setDescription] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [driveLink, setDriveLink] = useState("");
-  const [fileTaiLieuObj, setFileTaiLieuObj] = useState(null);
-  const [isUploadingTopic, setIsUploadingTopic] = useState(false);
-  const fileInputRef = useRef(null);
 
-  // Modal Chỉnh sửa chuyên đề
-  const [editingTopic, setEditingTopic] = useState(null);
-  const [editTitle, setEditTitle] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editVideoUrl, setEditVideoUrl] = useState("");
-  const [editDriveLink, setEditDriveLink] = useState("");
-  const [editFileObj, setEditFileObj] = useState(null);
-  const [isUpdatingTopic, setIsUpdatingTopic] = useState(false);
-  const editFileInputRef = useRef(null);
-
-  const handleAdd = async (e) => {
+  const handleAdd = (e) => {
     e.preventDefault();
     if (!title.trim()) return;
-
-    const maCD = "CD" + Date.now();
-    const createdAt = new Date().toLocaleDateString("vi-VN");
-    let finalDriveLink = normalizeDrivePreviewUrl(driveLink);
-    let driveFolderUrl = "";
-    let fileName = fileTaiLieuObj ? fileTaiLieuObj.name : "";
-
-    setIsUploadingTopic(true);
-    try {
-      const gasUrl = (appState.settings?.gasApiUrl || "").trim();
-      if (fileTaiLieuObj) {
-        if (!gasUrl) {
-          throw new Error("Vui lòng cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API' trước khi tải file lên!");
-        }
-        const uploadRes = await uploadTopicFileToGoogleDrive(
-          gasUrl,
-          {
-            maCD,
-            title: title.trim(),
-            description: description.trim(),
-            videoUrl: videoUrl.trim(),
-            driveLink: finalDriveLink,
-            createdAt,
-            driveRootFolderId: appState.settings?.driveRootFolderId || ""
-          },
-          fileTaiLieuObj
-        );
-        finalDriveLink = normalizeDrivePreviewUrl(uploadRes.driveLink || finalDriveLink);
-        driveFolderUrl = uploadRes.driveFolderUrl || "";
-        fileName = uploadRes.fileName || fileName;
-      }
-
-      const newItem = {
-        maCD,
-        title: title.trim(),
-        description: description.trim(),
-        videoUrl: videoUrl.trim(),
-        driveLink: finalDriveLink,
-        driveFolderUrl,
-        fileName,
-        createdAt,
-        status: "Đang hiển thị",
-        hasFile: Boolean(finalDriveLink)
-      };
-
-      updateStateAndSync((prev) => ({ ...prev, topics: [newItem, ...prev.topics] }));
-      setTitle("");
-      setDescription("");
-      setVideoUrl("");
-      setDriveLink("");
-      setFileTaiLieuObj(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      showToast(
-        fileTaiLieuObj
-          ? "Đã tải tài liệu lên Google Drive & lưu vào tab ChuyenDe!"
-          : "Đã thêm chuyên đề mới & đồng bộ tab ChuyenDe!"
-      );
-    } catch (err) {
-      showToast(err.message || "Lỗi khi tải file chuyên đề lên Drive!", "error");
-    } finally {
-      setIsUploadingTopic(false);
-    }
-  };
-
-  const openEditModal = (topic) => {
-    setEditingTopic(topic);
-    setEditTitle(topic.title || "");
-    setEditDescription(topic.description || "");
-    setEditVideoUrl(topic.videoUrl || "");
-    setEditDriveLink(topic.driveLink || "");
-    setEditFileObj(null);
-    if (editFileInputRef.current) editFileInputRef.current.value = "";
-  };
-
-  const handleUpdateTopic = async (e) => {
-    e.preventDefault();
-    if (!editingTopic || !editTitle.trim()) return;
-
-    setIsUpdatingTopic(true);
-    try {
-      const gasUrl = (appState.settings?.gasApiUrl || "").trim();
-      let finalDriveLink = normalizeDrivePreviewUrl(editDriveLink);
-      let finalFolderUrl = editingTopic.driveFolderUrl || "";
-      let finalFileName = editFileObj ? editFileObj.name : (editingTopic.fileName || "");
-
-      if (gasUrl && (editFileObj || editingTopic.driveFolderUrl)) {
-        const updateRes = await updateTopicInGoogleDrive(
-          gasUrl,
-          {
-            maCD: editingTopic.maCD,
-            title: editTitle.trim(),
-            description: editDescription.trim(),
-            videoUrl: editVideoUrl.trim(),
-            driveLink: finalDriveLink,
-            oldDriveLink: editingTopic.driveLink || "",
-            driveFolderUrl: finalFolderUrl,
-            fileName: finalFileName,
-            createdAt: editingTopic.createdAt || new Date().toLocaleDateString("vi-VN"),
-            driveRootFolderId: appState.settings?.driveRootFolderId || ""
-          },
-          editFileObj
-        );
-        if (updateRes?.driveLink) finalDriveLink = normalizeDrivePreviewUrl(updateRes.driveLink);
-        if (updateRes?.driveFolderUrl) finalFolderUrl = updateRes.driveFolderUrl;
-        if (updateRes?.fileName) finalFileName = updateRes.fileName;
-      } else if (editFileObj && !gasUrl) {
-        throw new Error("Vui lòng cấu hình URL Google Apps Script Web App trước khi tải file lên!");
-      }
-
-      updateStateAndSync((prev) => ({
-        ...prev,
-        topics: prev.topics.map((item) =>
-          item.maCD === editingTopic.maCD
-            ? {
-                ...item,
-                title: editTitle.trim(),
-                description: editDescription.trim(),
-                videoUrl: editVideoUrl.trim(),
-                driveLink: finalDriveLink,
-                driveFolderUrl: finalFolderUrl,
-                fileName: finalFileName,
-                hasFile: Boolean(finalDriveLink)
-              }
-            : item
-        )
-      }));
-
-      setEditingTopic(null);
-      setEditFileObj(null);
-      showToast("Đã cập nhật chuyên đề & đồng bộ tab ChuyenDe!");
-    } catch (err) {
-      showToast(err.message || "Lỗi cập nhật chuyên đề!", "error");
-    } finally {
-      setIsUpdatingTopic(false);
-    }
-  };
-
-  const handleDeleteTopic = async (topic) => {
-    if (!window.confirm(`Bạn có chắc muốn xóa chuyên đề "${topic.title}" không?`)) return;
-    const gasUrl = (appState.settings?.gasApiUrl || "").trim();
-    if (gasUrl) {
-      deleteTopicFromGoogleDrive(gasUrl, {
-        maCD: topic.maCD,
-        driveLink: topic.driveLink || "",
-        driveFolderUrl: topic.driveFolderUrl || "",
-        driveRootFolderId: appState.settings?.driveRootFolderId || ""
-      });
-    }
-    updateStateAndSync((prev) => ({
-      ...prev,
-      topics: prev.topics.filter((x) => x.maCD !== topic.maCD)
-    }));
-    showToast("Đã xóa chuyên đề khỏi hệ thống & tab ChuyenDe!");
+    const newItem = {
+      maCD: "CD" + Date.now(),
+      title: title.trim(),
+      description: description.trim(),
+      videoUrl: videoUrl.trim(),
+      driveLink: normalizeDrivePreviewUrl(driveLink),
+      hasFile: Boolean(driveLink.trim())
+    };
+    updateStateAndSync((prev) => ({ ...prev, topics: [newItem, ...prev.topics] }));
+    setTitle("");
+    setDescription("");
+    setVideoUrl("");
+    setDriveLink("");
+    showToast("Đã thêm chuyên đề mới!");
   };
 
   return (
     <div className="space-y-6">
-      <form onSubmit={handleAdd} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-              <BookOpen className="w-4 h-4 text-emerald-600" />
-              Thêm Chuyên đề Ôn tập mới (Đồng bộ tab <code className="px-1.5 py-0.5 bg-emerald-50 text-emerald-700 rounded text-xs">ChuyenDe</code>)
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Hỗ trợ tải trực tiếp tệp <strong>.PDF</strong> hoặc <strong>.DOCX</strong> từ máy tính lên Google Drive (tự động chuyển DOCX sang PDF) hoặc dán link Drive có sẵn.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid md:grid-cols-2 gap-3.5">
+      <form onSubmit={handleAdd} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div className="grid md:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">Tên chuyên đề *</label>
             <input
@@ -2414,80 +2267,32 @@ function AdminTopicsTab({ appState, updateStateAndSync, showToast, openVideoAt }
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="VD: Chuyên đề 3: Giải bài toán bằng cách lập phương trình"
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-emerald-500 outline-none"
+              placeholder="VD: Chuyên đề Rút gọn biểu thức chứa căn"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Link Video YouTube bài giảng</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">Link Video YouTube</label>
             <input
               type="text"
               value={videoUrl}
               onChange={(e) => setVideoUrl(e.target.value)}
-              placeholder="https://www.youtube.com/watch?v=... hoặc https://youtu.be/..."
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-emerald-500 outline-none"
+              placeholder="https://youtube.com/..."
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
             />
           </div>
-        </div>
-
-        <div className="grid md:grid-cols-2 gap-3.5 items-start">
-          <div className="p-3 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/40">
-            <label className="block text-xs font-bold text-emerald-900 mb-1.5 flex items-center gap-1.5">
-              <CloudUpload className="w-4 h-4 text-emerald-600" />
-              Tải tệp tài liệu chuyên đề từ máy tính (.PDF / .DOCX)
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                onChange={(e) => setFileTaiLieuObj(e.target.files?.[0] || null)}
-                className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer"
-              />
-              {fileTaiLieuObj && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFileTaiLieuObj(null);
-                    if (fileInputRef.current) fileInputRef.current.value = "";
-                  }}
-                  title="Bỏ chọn tệp"
-                  className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-rose-600 shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            {fileTaiLieuObj && (
-              <p className="text-[11px] text-emerald-700 font-semibold mt-1.5 truncate">
-                Đã chọn: {fileTaiLieuObj.name} ({(fileTaiLieuObj.size / 1024 / 1024).toFixed(2)} MB)
-              </p>
-            )}
-          </div>
-
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Hoặc dán Link tài liệu PDF Google Drive có sẵn
-            </label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">Link tài liệu PDF Drive</label>
             <input
               type="text"
               value={driveLink}
-              disabled={Boolean(fileTaiLieuObj)}
               onChange={(e) => setDriveLink(e.target.value)}
-              placeholder={
-                fileTaiLieuObj
-                  ? "Đang ưu tiên tệp tải trực tiếp từ máy tính..."
-                  : "https://drive.google.com/file/d/.../view"
-              }
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm disabled:bg-slate-100 disabled:text-slate-400"
+              placeholder="Link Drive..."
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
             />
-            <p className="text-[11px] text-slate-400 mt-1">
-              Nếu bạn chọn tệp ở khung bên trái, hệ thống sẽ tự tạo link Drive và lưu vào cột <code>LinkTaiLieu_Drive</code>.
-            </p>
           </div>
         </div>
-
-        <div className="flex flex-col sm:flex-row gap-3">
+        <div className="flex gap-3">
           <input
             type="text"
             value={description}
@@ -2495,22 +2300,8 @@ function AdminTopicsTab({ appState, updateStateAndSync, showToast, openVideoAt }
             placeholder="Mô tả ngắn nội dung trọng tâm của chuyên đề..."
             className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
           />
-          <button
-            type="submit"
-            disabled={isUploadingTopic}
-            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2 shrink-0 shadow-sm"
-          >
-            {isUploadingTopic ? (
-              <>
-                <RefreshCw className="w-4 h-4 animate-spin" />
-                Đang tải lên Drive & lưu Sheet...
-              </>
-            ) : (
-              <>
-                <Upload className="w-4 h-4" />
-                Tải lên & Lưu chuyên đề
-              </>
-            )}
+          <button type="submit" className="px-5 py-2 bg-emerald-600 text-white font-bold rounded-xl text-sm">
+            Thêm chuyên đề
           </button>
         </div>
       </form>
@@ -2520,186 +2311,40 @@ function AdminTopicsTab({ appState, updateStateAndSync, showToast, openVideoAt }
           <div key={t.maCD} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
             <div>
               <div className="flex items-start justify-between gap-2">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[11px] font-bold">
-                      {t.maCD}
-                    </span>
-                    {t.createdAt && (
-                      <span className="text-[11px] text-slate-400">• {t.createdAt}</span>
-                    )}
-                  </div>
-                  <h3 className="font-bold text-slate-900 leading-snug">{t.title}</h3>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    onClick={() => openEditModal(t)}
-                    title="Chỉnh sửa / Thay tệp tài liệu"
-                    className="text-slate-400 hover:text-amber-600 p-1.5 rounded-lg hover:bg-amber-50"
-                  >
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => handleDeleteTopic(t)}
-                    title="Xóa chuyên đề"
-                    className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+                <h3 className="font-bold text-slate-900">{t.title}</h3>
+                <button
+                  onClick={() => {
+                    updateStateAndSync((prev) => ({
+                      ...prev,
+                      topics: prev.topics.filter((x) => x.maCD !== t.maCD)
+                    }));
+                    showToast("Đã xóa chuyên đề!");
+                  }}
+                  className="text-slate-400 hover:text-rose-600 p-1"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
-              {t.description && <p className="text-xs text-slate-500 mt-1.5">{t.description}</p>}
-              {t.fileName && (
-                <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-100 text-sky-800 text-[11px] font-medium max-w-full">
-                  <FileText className="w-3.5 h-3.5 shrink-0 text-sky-600" />
-                  <span className="truncate">{t.fileName}</span>
-                </div>
-              )}
+              <p className="text-xs text-slate-500 mt-1">{t.description}</p>
             </div>
-
-            <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap gap-2">
+            <div className="mt-4 pt-3 border-t border-slate-100 flex gap-2">
               {t.videoUrl && (
                 <button
                   onClick={() => openVideoAt(t.title, t.videoUrl, 0)}
-                  className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold flex items-center gap-1"
                 >
                   <Video className="w-3.5 h-3.5" /> Video giảng
                 </button>
               )}
               {t.driveLink && (
-                <a
-                  href={t.driveLink}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold flex items-center gap-1"
-                >
-                  <Eye className="w-3.5 h-3.5" /> Xem PDF tài liệu
-                </a>
-              )}
-              {t.driveFolderUrl && (
-                <a
-                  href={t.driveFolderUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center gap-1"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" /> Thư mục Drive
+                <a href={t.driveLink} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
+                  Xem PDF tài liệu
                 </a>
               )}
             </div>
           </div>
         ))}
       </div>
-
-      {/* Modal Chỉnh sửa Chuyên đề */}
-      {editingTopic && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-slate-900 text-base">
-                Chỉnh sửa Chuyên đề ({editingTopic.maCD})
-              </h3>
-              <button
-                onClick={() => setEditingTopic(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleUpdateTopic} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Tên chuyên đề *</label>
-                <input
-                  type="text"
-                  required
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Mô tả nội dung trọng tâm</label>
-                <textarea
-                  rows={2}
-                  value={editDescription}
-                  onChange={(e) => setEditDescription(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Link Video YouTube</label>
-                <input
-                  type="text"
-                  value={editVideoUrl}
-                  onChange={(e) => setEditVideoUrl(e.target.value)}
-                  placeholder="https://youtube.com/..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              <div className="p-3 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 space-y-2">
-                <label className="block text-xs font-bold text-amber-900">
-                  Thay tệp tài liệu mới (.PDF / .DOCX) — Tùy chọn
-                </label>
-                <input
-                  ref={editFileInputRef}
-                  type="file"
-                  accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  onChange={(e) => setEditFileObj(e.target.files?.[0] || null)}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-amber-600 file:text-white hover:file:bg-amber-700 cursor-pointer"
-                />
-                {editFileObj ? (
-                  <p className="text-[11px] text-amber-800 font-semibold">
-                    Tệp mới: {editFileObj.name} (sẽ tự động thay tệp cũ trên Drive)
-                  </p>
-                ) : (
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Hoặc chỉnh sửa trực tiếp Link PDF Drive:
-                    </label>
-                    <input
-                      type="text"
-                      value={editDriveLink}
-                      onChange={(e) => setEditDriveLink(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingTopic(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isUpdatingTopic}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-xs font-bold flex items-center gap-1.5"
-                >
-                  {isUpdatingTopic ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      Đang lưu...
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-3.5 h-3.5" />
-                      Lưu thay đổi
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -4109,43 +3754,10 @@ function StudentExamWorkspace({
     ? normalizeDrivePreviewUrl(exam.pdfDapAnDriveId || exam.pdfDeDriveId)
     : normalizeDrivePreviewUrl(exam.pdfDeDriveId);
 
-  const [part3Bubbles, setPart3Bubbles] = useState({});
   const resolvedVideoId = extractYouTubeId(exam.videoId || exam.videoUrl || "");
   const part1Qs = exam.questions.filter((q) => q.part === 1);
   const part2Qs = exam.questions.filter((q) => q.part === 2);
   const part3Qs = exam.questions.filter((q) => q.part === 3);
-
-  const getPart3Cols = (qId) => {
-    const raw = studentAnswers[qId];
-    if (!raw) return ["", "", "", ""];
-    if (part3Bubbles[qId] && part3Bubbles[qId].join("") === raw) {
-      return part3Bubbles[qId];
-    }
-    const chars = String(raw).slice(0, 4).split("");
-    return [chars[0] || "", chars[1] || "", chars[2] || "", chars[3] || ""];
-  };
-
-  const togglePart3Bubble = (qId, colIdx, ch) => {
-    const curCols = [...getPart3Cols(qId)];
-    curCols[colIdx] = curCols[colIdx] === ch ? "" : ch;
-    const joined = curCols.join("");
-    setPart3Bubbles((prev) => ({ ...prev, [qId]: curCols }));
-    setStudentAnswers((prev) => {
-      const next = { ...prev };
-      if (joined) next[qId] = joined;
-      else delete next[qId];
-      return next;
-    });
-  };
-
-  const clearPart3Question = (qId) => {
-    setPart3Bubbles((prev) => ({ ...prev, [qId]: ["", "", "", ""] }));
-    setStudentAnswers((prev) => {
-      const next = { ...prev };
-      delete next[qId];
-      return next;
-    });
-  };
 
   return (
     <div className="space-y-4">
@@ -4342,257 +3954,105 @@ function StudentExamWorkspace({
               </div>
             </div>
           ) : (
-            <div className="border-2 border-slate-400 rounded-xl overflow-hidden bg-white select-none">
-              {/* PHẦN I - PHIẾU TÔ TRẮC NGHIỆM 4 PHƯƠNG ÁN */}
+            <div className="space-y-6">
               {part1Qs.length > 0 && (
-                <div>
-                  <div className="bg-slate-200/90 border-b border-slate-400 px-3 py-1.5 flex items-center justify-between">
-                    <h3 className="font-extrabold text-sm tracking-wide text-slate-900 uppercase">
-                      PHẦN I
-                    </h3>
-                    <span className="text-[11px] font-semibold text-slate-600">0,25đ / câu</span>
-                  </div>
-                  <div className="p-2.5">
-                    <div className="border border-slate-400 bg-white px-3 py-2.5">
-                      <div className="grid grid-cols-[2.25rem_repeat(4,minmax(0,1fr))] items-center text-center pb-1.5">
-                        <span />
-                        {["A", "B", "C", "D"].map((opt) => (
-                          <span key={opt} className="text-xs font-bold text-slate-700">
-                            {opt}
-                          </span>
-                        ))}
+                <div className="space-y-3">
+                  <h3 className="font-bold text-sm text-emerald-800 bg-emerald-50 px-3 py-2 rounded-xl">
+                    Phần I. Trắc nghiệm nhiều phương án lựa chọn (0,25đ / câu)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {part1Qs.map((q) => (
+                      <div key={q.id} className="p-2.5 rounded-xl border border-slate-200 flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-700">Câu {q.num}</span>
+                        <div className="flex gap-1">
+                          {["A", "B", "C", "D"].map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => setStudentAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                              className={`w-7 h-7 rounded-lg text-xs font-bold transition ${
+                                studentAnswers[q.id] === opt
+                                  ? "bg-teal-600 text-white shadow-sm"
+                                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                              }`}
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div className="space-y-1.5">
-                        {part1Qs.map((q) => (
-                          <div
-                            key={q.id}
-                            className="grid grid-cols-[2.25rem_repeat(4,minmax(0,1fr))] items-center"
-                          >
-                            <span className="text-xs font-extrabold text-slate-900 text-right pr-2.5">
-                              {q.num}
-                            </span>
-                            {["A", "B", "C", "D"].map((opt) => {
-                              const isSelected = studentAnswers[q.id] === opt;
-                              return (
-                                <div key={opt} className="flex justify-center">
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {part2Qs.length > 0 && (
+                <div className="space-y-3">
+                  <h3 className="font-bold text-sm text-sky-800 bg-sky-50 px-3 py-2 rounded-xl">
+                    Phần II. Trắc nghiệm Đúng / Sai (Tối đa 1,0đ / câu)
+                  </h3>
+                  <div className="space-y-2.5">
+                    {part2Qs.map((q) => {
+                      const cur = studentAnswers[q.id] || {};
+                      return (
+                        <div key={q.id} className="p-3 rounded-xl border border-slate-200 space-y-2">
+                          <p className="text-xs font-bold text-slate-800">Câu {q.num}</p>
+                          <div className="grid grid-cols-2 gap-2">
+                            {["a", "b", "c", "d"].map((sub) => (
+                              <div key={sub} className="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg">
+                                <span className="text-xs font-bold uppercase text-slate-600">Ý {sub})</span>
+                                <div className="flex gap-1">
                                   <button
                                     type="button"
-                                    aria-label={`Câu ${q.num} - Phương án ${opt}`}
                                     onClick={() =>
-                                      setStudentAnswers((prev) => {
-                                        const next = { ...prev };
-                                        if (next[q.id] === opt) delete next[q.id];
-                                        else next[q.id] = opt;
-                                        return next;
-                                      })
+                                      setStudentAnswers((prev) => ({ ...prev, [q.id]: { ...cur, [sub]: "True" } }))
                                     }
-                                    className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-[1.5px] transition-all flex items-center justify-center ${
-                                      isSelected
-                                        ? "bg-slate-900 border-slate-900 shadow-inner scale-105"
-                                        : "bg-white border-slate-500 hover:border-slate-900 hover:bg-slate-100"
+                                    className={`px-2 py-0.5 rounded text-xs font-bold ${
+                                      cur[sub] === "True" ? "bg-teal-600 text-white" : "bg-white border border-slate-200 text-slate-600"
                                     }`}
-                                  />
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* PHẦN II - PHIẾU TÔ TRẮC NGHIỆM ĐÚNG / SAI */}
-              {part2Qs.length > 0 && (
-                <div>
-                  <div className="bg-slate-200/90 border-y border-slate-400 px-3 py-1.5 flex items-center justify-between">
-                    <h3 className="font-extrabold text-sm tracking-wide text-slate-900 uppercase">
-                      PHẦN II
-                    </h3>
-                    <span className="text-[11px] font-semibold text-slate-600">Tối đa 1,0đ / câu</span>
-                  </div>
-                  <div className="p-2.5">
-                    <div className="border border-slate-400 bg-white grid grid-cols-2">
-                      {part2Qs.map((q, idx) => {
-                        const cur = studentAnswers[q.id] || {};
-                        const isLeftCol = idx % 2 === 0;
-                        const isLastRow = idx >= part2Qs.length - (part2Qs.length % 2 === 0 ? 2 : 1);
-                        return (
-                          <div
-                            key={q.id}
-                            className={`px-2.5 py-2.5 ${isLeftCol ? "border-r border-slate-400" : ""} ${
-                              !isLastRow ? "border-b border-slate-400" : ""
-                            }`}
-                          >
-                            <p className="text-xs font-extrabold text-slate-900 text-center mb-1">
-                              Câu {q.num}
-                            </p>
-                            <div className="grid grid-cols-[1.65rem_1fr_1fr] items-center text-center text-[11px] font-bold text-slate-800 pb-1">
-                              <span />
-                              <span>Đúng</span>
-                              <span>Sai</span>
-                            </div>
-                            <div className="space-y-1.5">
-                              {["a", "b", "c", "d"].map((sub) => (
-                                <div
-                                  key={sub}
-                                  className="grid grid-cols-[1.65rem_1fr_1fr] items-center"
-                                >
-                                  <span className="text-xs font-bold text-slate-900 text-right pr-1.5">
-                                    {sub})
-                                  </span>
-                                  <div className="flex justify-center">
-                                    <button
-                                      type="button"
-                                      aria-label={`Câu ${q.num} ý ${sub} Đúng`}
-                                      onClick={() =>
-                                        setStudentAnswers((prev) => {
-                                          const prevQ = prev[q.id] || {};
-                                          const nextQ = { ...prevQ };
-                                          if (nextQ[sub] === "True") delete nextQ[sub];
-                                          else nextQ[sub] = "True";
-                                          return { ...prev, [q.id]: nextQ };
-                                        })
-                                      }
-                                      className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-[1.5px] transition-all ${
-                                        cur[sub] === "True"
-                                          ? "bg-slate-900 border-slate-900 shadow-inner scale-105"
-                                          : "bg-white border-slate-500 hover:border-slate-900 hover:bg-slate-100"
-                                      }`}
-                                    />
-                                  </div>
-                                  <div className="flex justify-center">
-                                    <button
-                                      type="button"
-                                      aria-label={`Câu ${q.num} ý ${sub} Sai`}
-                                      onClick={() =>
-                                        setStudentAnswers((prev) => {
-                                          const prevQ = prev[q.id] || {};
-                                          const nextQ = { ...prevQ };
-                                          if (nextQ[sub] === "False") delete nextQ[sub];
-                                          else nextQ[sub] = "False";
-                                          return { ...prev, [q.id]: nextQ };
-                                        })
-                                      }
-                                      className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full border-[1.5px] transition-all ${
-                                        cur[sub] === "False"
-                                          ? "bg-slate-900 border-slate-900 shadow-inner scale-105"
-                                          : "bg-white border-slate-500 hover:border-slate-900 hover:bg-slate-100"
-                                      }`}
-                                    />
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* PHẦN III - PHIẾU TÔ TRẢ LỜI NGẮN (4 CỘT) */}
-              {part3Qs.length > 0 && (
-                <div>
-                  <div className="bg-slate-200/90 border-y border-slate-400 px-3 py-1.5 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <h3 className="font-extrabold text-sm tracking-wide text-slate-900 uppercase">
-                        PHẦN III
-                      </h3>
-                      <span className="inline-block w-3 h-3 bg-slate-900" aria-hidden="true" />
-                    </div>
-                    <span className="text-[11px] font-semibold text-slate-600">0,5đ / câu</span>
-                  </div>
-                  <div className="p-2.5">
-                    <div className="border border-slate-400 bg-white grid grid-cols-2">
-                      {part3Qs.map((q, idx) => {
-                        const cols = getPart3Cols(q.id);
-                        const hasAny = cols.some((c) => c !== "");
-                        const isLeftCol = idx % 2 === 0;
-                        const isLastRow = idx >= part3Qs.length - (part3Qs.length % 2 === 0 ? 2 : 1);
-                        const part3Rows = [
-                          { label: "-", allowedCols: [true, false, false, false] },
-                          { label: ",", allowedCols: [false, true, true, false] },
-                          ...["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => ({
-                            label: d,
-                            allowedCols: [true, true, true, true]
-                          }))
-                        ];
-
-                        return (
-                          <div
-                            key={q.id}
-                            className={`px-2 py-2.5 ${isLeftCol ? "border-r border-slate-400" : ""} ${
-                              !isLastRow ? "border-b border-slate-400" : ""
-                            }`}
-                          >
-                            <div className="flex items-center justify-between px-1 mb-1">
-                              <span className="text-xs font-extrabold text-slate-900">
-                                Câu {q.num}
-                              </span>
-                              {hasAny && (
-                                <button
-                                  type="button"
-                                  onClick={() => clearPart3Question(q.id)}
-                                  className="text-[10px] font-bold text-rose-600 hover:underline"
-                                >
-                                  Xóa
-                                </button>
-                              )}
-                            </div>
-
-                            {/* 4 ô hiển thị ký tự đã tô tương ứng 4 cột */}
-                            <div className="grid grid-cols-[1.1rem_repeat(4,minmax(0,1fr))] gap-1 items-center mb-1.5">
-                              <span />
-                              {[0, 1, 2, 3].map((colIdx) => (
-                                <div
-                                  key={colIdx}
-                                  className="h-6 border border-slate-400 bg-slate-50 rounded text-center text-xs font-extrabold text-slate-900 flex items-center justify-center"
-                                >
-                                  {cols[colIdx]}
-                                </div>
-                              ))}
-                            </div>
-
-                            {/* Lưới tô 12 hàng x 4 cột chuẩn phiếu OMR */}
-                            <div className="space-y-1">
-                              {part3Rows.map((row) => (
-                                <div
-                                  key={row.label}
-                                  className="grid grid-cols-[1.1rem_repeat(4,minmax(0,1fr))] gap-1 items-center"
-                                >
-                                  <span className="text-[11px] font-extrabold text-slate-900 text-right pr-1 leading-none">
-                                    {row.label}
-                                  </span>
-                                  {[0, 1, 2, 3].map((colIdx) => {
-                                    if (!row.allowedCols[colIdx]) {
-                                      return <span key={colIdx} className="w-5 h-5 sm:w-6 sm:h-6 mx-auto" />;
+                                  >
+                                    Đúng
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setStudentAnswers((prev) => ({ ...prev, [q.id]: { ...cur, [sub]: "False" } }))
                                     }
-                                    const isSelected = cols[colIdx] === row.label;
-                                    return (
-                                      <div key={colIdx} className="flex justify-center">
-                                        <button
-                                          type="button"
-                                          aria-label={`Câu ${q.num} cột ${colIdx + 1} ký tự ${row.label}`}
-                                          onClick={() => togglePart3Bubble(q.id, colIdx, row.label)}
-                                          className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border-[1.5px] transition-all ${
-                                            isSelected
-                                              ? "bg-slate-900 border-slate-900 shadow-inner scale-105"
-                                              : "bg-white border-slate-500 hover:border-slate-900 hover:bg-slate-100"
-                                          }`}
-                                        />
-                                      </div>
-                                    );
-                                  })}
+                                    className={`px-2 py-0.5 rounded text-xs font-bold ${
+                                      cur[sub] === "False" ? "bg-rose-600 text-white" : "bg-white border border-slate-200 text-slate-600"
+                                    }`}
+                                  >
+                                    Sai
+                                  </button>
                                 </div>
-                              ))}
-                            </div>
+                              </div>
+                            ))}
                           </div>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {part3Qs.length > 0 && (
+                <div className="space-y-3">
+                  <h3 className="font-bold text-sm text-amber-800 bg-amber-50 px-3 py-2 rounded-xl">
+                    Phần III. Trắc nghiệm trả lời ngắn (0,5đ / câu)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {part3Qs.map((q) => (
+                      <div key={q.id} className="p-2.5 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-700 shrink-0">Câu {q.num}:</span>
+                        <input
+                          type="text"
+                          value={studentAnswers[q.id] || ""}
+                          onChange={(e) => setStudentAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                          placeholder="Nhập số..."
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-teal-800 focus:border-teal-500 outline-none"
+                        />
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
