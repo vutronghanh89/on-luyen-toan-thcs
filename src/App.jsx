@@ -1060,7 +1060,7 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
         ? parsedTime
         : (editingExam.thoiGian || 90);
 
-      let finalVideoId = extractYouTubeId(editingExam.videoId || "");
+      let finalVideoId = "";
       if (editVideoUrl.trim() !== "") {
         const extracted = extractYouTubeId(editVideoUrl);
         if (!extracted) {
@@ -1127,7 +1127,7 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
       }
 
       // 3. Nếu ô Mô tả mốc thời gian có nội dung -> tự động tách mốc thời gian & gán vào từng câu ngay cả khi chưa bấm nút tách trước đó
-      let finalVideoDesc = editingExam.videoDesc || "";
+      let finalVideoDesc = "";
       if (editVideoDesc.trim() !== "") {
         finalVideoDesc = editVideoDesc.trim();
         const localTs = parseTimestampsLocally(finalVideoDesc);
@@ -1135,6 +1135,8 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
           ? localTs
           : (appState.settings.geminiApiKey ? await parseTimestampsWithAI(appState.settings.geminiApiKey, finalVideoDesc) : []);
         updatedQuestions = applyParsedTimestampsToList(updatedQuestions, parsedTs);
+      } else if (!finalVideoId) {
+        updatedQuestions = updatedQuestions.map((q) => ({ ...q, timestampSec: 0 }));
       }
 
       let finalPdfDeUrl = editingExam.pdfDeDriveId || "";
@@ -1183,6 +1185,7 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
                 tenDe: finalTenDe,
                 thoiGian: finalThoiGian,
                 videoId: finalVideoId,
+                videoUrl: finalVideoId ? (item.videoUrl || "") : "",
                 videoDesc: finalVideoDesc,
                 pdfDeDriveId: finalPdfDeUrl,
                 pdfDapAnDriveId: finalPdfDapAnUrl,
@@ -1904,7 +1907,7 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-800 mb-1">Link Video chữa bài YouTube (Bỏ trống nếu giữ nguyên)</label>
+                <label className="block text-sm font-bold text-slate-800 mb-1">Link Video chữa bài YouTube (Xóa trống để gỡ video)</label>
                 <input
                   type="text"
                   value={editVideoUrl}

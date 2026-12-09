@@ -260,7 +260,7 @@ function enrichExamsFromSheetsIfPresent(ss, exams) {
         ...q,
         topic: ov.topic || q.topic,
         answer: parsedAns,
-        timestampSec: ov.timestampSec || q.timestampSec || 0
+        timestampSec: ov.timestampSec
       };
     });
 
@@ -273,8 +273,9 @@ function enrichExamsFromSheetsIfPresent(ss, exams) {
       pdfDeDriveId: m.pdfDeDriveId || ex.pdfDeDriveId,
       pdfDapAnDriveId: m.pdfDapAnDriveId || ex.pdfDapAnDriveId,
       driveFolderUrl: m.driveFolderUrl || ex.driveFolderUrl,
-      videoId: extractYouTubeIdGas(m.videoId || ex.videoId) || m.videoId || ex.videoId,
-      videoDesc: m.videoDesc || ex.videoDesc || "",
+      videoId: m.videoId,
+      videoUrl: m.videoId ? (ex.videoUrl || "") : "",
+      videoDesc: m.videoDesc,
       questions: updatedQs
     };
   });
@@ -420,7 +421,11 @@ function readAppStateFromSheet(ss) {
 
 function writeAppStateToSheet(ss, payload) {
   const sheet = ss.getSheetByName("AppStateJSON") || ss.insertSheet("AppStateJSON");
-  const jsonStr = JSON.stringify(payload);
+  const stateToSave = payload ? { ...payload } : {};
+  if (Array.isArray(stateToSave.exams)) {
+    stateToSave.exams = enrichExamsFromSheetsIfPresent(ss, stateToSave.exams);
+  }
+  const jsonStr = JSON.stringify(stateToSave);
   const chunkSize = 40000;
   const rows = [];
   for (let i = 0; i < jsonStr.length; i += chunkSize) {
