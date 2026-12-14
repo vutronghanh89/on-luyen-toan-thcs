@@ -13,6 +13,7 @@ import {
   syncWithGoogleSheets,
   uploadExamFilesToGoogleDrive,
   updateExamFilesInGoogleDrive,
+  deleteExamFromGoogleDrive,
   uploadTopicFileToGoogleDrive,
   updateTopicInGoogleDrive,
   deleteTopicFromGoogleDrive
@@ -45,8 +46,75 @@ function formatDurationVi(totalMinutes) {
   return `${h}g ${m}p (${mins} phút)`;
 }
 
+function normalizeExam(ex) {
+  if (!ex || typeof ex !== "object") return ex;
+  const maDe = String(ex.maDe || ex.MaDe || "").trim();
+  const tenDe = String(ex.tenDe || ex.TenDe || "").trim();
+  const chuyenDe = String(ex.chuyenDe || ex.ChuyenDe || "Tổng hợp").trim();
+  const thoiGian = Number(ex.thoiGian ?? ex.ThoiGianLamBai) || 90;
+  const ngayTao = String(ex.ngayTao || ex.NgayTao || "").trim();
+  const trangThai = String(ex.trangThai || ex.TrangThai || "Đã tạo xong").trim();
+  const cheDoRaw = String(ex.answerMode || ex.CheDoDapAn || "").toLowerCase();
+  const answerMode = cheDoRaw.includes("thủ") || cheDoRaw === "manual" ? "manual" : "auto";
+  const rawVideo = ex.videoId || ex.VideoID_Youtube || ex.videoUrl || "";
+  const videoId = extractYouTubeId(rawVideo) || String(rawVideo || "").trim();
+  const videoDesc = String(ex.videoDesc || ex.MoTaMocThoiGian || "").trim();
+  const pdfDeDriveId = normalizeDrivePreviewUrl(ex.pdfDeDriveId || ex.LinkFileDe_Drive || "");
+  const pdfDapAnDriveId = normalizeDrivePreviewUrl(
+    ex.pdfDapAnDriveId || ex.LinkFileDapAn_Drive || ex.pdfDeDriveId || ex.LinkFileDe_Drive || ""
+  );
+  const driveFolderUrl = String(ex.driveFolderUrl || ex.ThuMucDrive_URL || "").trim();
+
+  const rawQuestions = Array.isArray(ex.questions) ? ex.questions : [];
+  const questions = rawQuestions
+    .map((q) => {
+      const partRaw = q.part ?? q.Phan ?? 1;
+      const part = Number(String(partRaw).replace(/[^0-9]/g, "")) || 1;
+      const num = Number(q.num ?? q.CauSo) || 0;
+      let ans = q.answer ?? q.DapAnDung ?? "";
+      if (part === 2 && typeof ans === "string" && ans.trim().startsWith("{")) {
+        try {
+          ans = JSON.parse(ans);
+        } catch (e) {}
+      }
+      return {
+        ...q,
+        id: q.id || `P${part}_C${num}`,
+        part,
+        num,
+        topic: String(q.topic || q.ChuyenDeCau || "").trim(),
+        answer: ans,
+        timestampSec: Number(q.timestampSec ?? q.MocThoiGianGiay) || 0
+      };
+    })
+    .sort((a, b) => (a.part !== b.part ? a.part - b.part : a.num - b.num));
+
+  return {
+    ...ex,
+    maDe,
+    tenDe,
+    chuyenDe,
+    thoiGian,
+    ngayTao,
+    trangThai,
+    answerMode,
+    videoId,
+    videoDesc,
+    pdfDeDriveId,
+    pdfDapAnDriveId,
+    driveFolderUrl,
+    questions
+  };
+}
+
 export default function App() {
-  const [appState, setAppState] = useState(() => loadAppState());
+  const [appState, setAppState] = useState(() => {
+    const s = loadAppState();
+    return {
+      ...s,
+      exams: Array.isArray(s.exams) ? s.exams.map(normalizeExam) : []
+    };
+  });
   const [currentUser, setCurrentUser] = useState(null);
   const [toast, setToast] = useState(null);
 
@@ -168,16 +236,13 @@ export default function App() {
   // Tự động kéo dữ liệu mới nhất từ Google Sheets khi mở web (và tái sử dụng kết quả này khi bấm Đăng nhập)
   useEffect(() => {
     if (appState.settings.gasApiUrl) {
-      const p = syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE", null, 7000).then((res) => {
+      const p = syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE", null, 15000).then((res) => {
         if (res && res.success && res.data) {
           lastSyncAtRef.current = Date.now();
           setAppState((prev) => ({
             ...res.data,
             exams: Array.isArray(res.data.exams)
-              ? res.data.exams.map((ex) => ({
-                  ...ex,
-                  videoId: extractYouTubeId(ex.videoId || ex.videoUrl || "") || ex.videoId || ""
-                }))
+              ? res.data.exams.map(normalizeExam)
               : prev.exams,
             settings: { ...prev.settings, ...(res.data.settings || {}), gasApiUrl: prev.settings.gasApiUrl }
           }));
@@ -227,16 +292,15 @@ const handleLogin = async (e) => {
     try {
       let latestState = appState;
       if (appState.settings.gasApiUrl) {
-        const res = await syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE", null, 5000);
+        const res = initialSyncPromiseRef.current
+          ? await initialSyncPromiseRef.current
+          : await syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE", null, 15000);
         if (res && res.success && res.data) {
           lastSyncAtRef.current = Date.now();
           latestState = {
             ...res.data,
             exams: Array.isArray(res.data.exams)
-              ? res.data.exams.map((ex) => ({
-                  ...ex,
-                  videoId: extractYouTubeId(ex.videoId || ex.videoUrl || "") || ex.videoId || ""
-                }))
+              ? res.data.exams.map(normalizeExam)
               : appState.exams,
             settings: {
               ...appState.settings,
@@ -783,7 +847,7 @@ const handleLogin = async (e) => {
 function AdminOverviewTab({ appState, setAppState, updateStateAndSync, showToast }) {
   const [geminiKey, setGeminiKey] = useState(appState.settings.geminiApiKey || "");
   const [gasUrl, setGasUrl] = useState(appState.settings.gasApiUrl || "");
-  const [driveRootId, setDriveRootId] = useState(appState.settings.driveRootFolderId || "1VfZjkzlqgpmdVrEOpsheLjICUp8mBn8Y");
+  const [driveRootId, setDriveRootId] = useState(appState.settings.driveRootFolderId || "1iWDXkW5Aynii_n0o2gKdnyGj4K5lUa6T");
   const [appTitle, setAppTitle] = useState(appState.settings.appTitle || "");
   const [isPulling, setIsPulling] = useState(false);
 
@@ -820,6 +884,7 @@ function AdminOverviewTab({ appState, setAppState, updateStateAndSync, showToast
     if (res && res.success && res.data) {
       setAppState((prev) => ({
         ...res.data,
+        exams: Array.isArray(res.data.exams) ? res.data.exams.map(normalizeExam) : prev.exams,
         settings: { ...prev.settings, ...(res.data.settings || {}), gasApiUrl: gasUrl.trim(), geminiApiKey: geminiKey.trim() }
       }));
       showToast("Đã tải dữ liệu mới nhất từ Google Sheets về máy!");
@@ -904,7 +969,7 @@ function AdminOverviewTab({ appState, setAppState, updateStateAndSync, showToast
                 type="text"
                 value={driveRootId}
                 onChange={(e) => setDriveRootId(e.target.value)}
-                placeholder="1VfZjkzlqgpmdVrEOpsheLjICUp8mBn8Y"
+                placeholder="1iWDXkW5Aynii_n0o2gKdnyGj4K5lUa6T"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-emerald-500 outline-none font-mono text-xs"
               />
             </div>
@@ -1345,39 +1410,44 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
     let finalPdfDapAnUrl = normalizeDrivePreviewUrl(pdfDapAnUrl) || finalPdfDeUrl;
     let folderDriveUrl = "";
 
-    // Nếu người dùng chọn file từ máy tính để tải lên Google Drive + lưu Google Sheet
-    if (fileDeObj || fileDapAnObj) {
-      if (!appState.settings.gasApiUrl) {
+    // Đồng bộ lên Google Drive & Google Sheet (kể cả khi chỉ dán link Drive hoặc tải file từ máy)
+    if (fileDeObj || fileDapAnObj || appState.settings.gasApiUrl) {
+      if ((fileDeObj || fileDapAnObj) && !appState.settings.gasApiUrl) {
         showToast("Thầy đang chọn tệp tải lên từ máy nhưng chưa nhập URL Google Apps Script trong mục 'Tổng quan & API'!", "error");
         return;
       }
-      setIsUploadingDrive(true);
-      try {
-        const uploadRes = await uploadExamFilesToGoogleDrive(
-          appState.settings.gasApiUrl,
-          {
-            maDe,
-            tenDe: tenDe.trim(),
-            chuyenDe,
-            thoiGian: Number(thoiGian) || 90,
-            videoId: extractYouTubeId(videoUrl),
-            answerMode,
-            driveRootFolderId: appState.settings.driveRootFolderId,
-            questions: finalQuestions
-          },
-          fileDeObj,
-          fileDapAnObj
-        );
-        if (uploadRes.pdfDePreviewUrl) finalPdfDeUrl = uploadRes.pdfDePreviewUrl;
-        if (uploadRes.pdfDapAnPreviewUrl) finalPdfDapAnUrl = uploadRes.pdfDapAnPreviewUrl;
-        folderDriveUrl = uploadRes.folderUrl || "";
-        showToast("Đã tự động tạo thư mục trên Google Drive, lưu file & ghi link + đáp án vào Google Sheet!");
-      } catch (err) {
+      if (appState.settings.gasApiUrl) {
+        setIsUploadingDrive(true);
+        try {
+          const uploadRes = await uploadExamFilesToGoogleDrive(
+            appState.settings.gasApiUrl,
+            {
+              maDe,
+              tenDe: tenDe.trim(),
+              chuyenDe,
+              thoiGian: Number(thoiGian) || 90,
+              videoId: extractYouTubeId(videoUrl),
+              videoDesc,
+              answerMode,
+              pdfDeDriveId: finalPdfDeUrl,
+              pdfDapAnDriveId: finalPdfDapAnUrl,
+              driveRootFolderId: appState.settings.driveRootFolderId,
+              questions: finalQuestions
+            },
+            fileDeObj,
+            fileDapAnObj
+          );
+          if (uploadRes.pdfDePreviewUrl) finalPdfDeUrl = uploadRes.pdfDePreviewUrl;
+          if (uploadRes.pdfDapAnPreviewUrl) finalPdfDapAnUrl = uploadRes.pdfDapAnPreviewUrl;
+          folderDriveUrl = uploadRes.folderUrl || "";
+          showToast("Đã đồng bộ đề thi & đáp án chuẩn lên Google Drive và Google Sheet!");
+        } catch (err) {
+          setIsUploadingDrive(false);
+          showToast(err.message, "error");
+          return;
+        }
         setIsUploadingDrive(false);
-        showToast(err.message, "error");
-        return;
       }
-      setIsUploadingDrive(false);
     }
 
     const newExam = {
@@ -1773,11 +1843,20 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
                     type="button"
                     onClick={() => {
                       if (window.confirm(`Xóa đề "${exam.tenDe}"?`)) {
+                        if (appState.settings.gasApiUrl) {
+                          deleteExamFromGoogleDrive(appState.settings.gasApiUrl, {
+                            maDe: exam.maDe,
+                            driveFolderUrl: exam.driveFolderUrl || "",
+                            pdfDeDriveId: exam.pdfDeDriveId || "",
+                            pdfDapAnDriveId: exam.pdfDapAnDriveId || "",
+                            driveRootFolderId: appState.settings.driveRootFolderId
+                          });
+                        }
                         updateStateAndSync((prev) => ({
                           ...prev,
                           exams: prev.exams.filter((x) => x.maDe !== exam.maDe)
                         }));
-                        showToast("Đã xóa đề thi!");
+                        showToast("Đã xóa đề thi khỏi hệ thống & Google Sheet!");
                       }
                     }}
                     className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold flex items-center gap-1 transition"

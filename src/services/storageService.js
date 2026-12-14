@@ -261,3 +261,21 @@ export async function deleteTopicFromGoogleDrive(gasUrl, topicMeta) {
     return null;
   }
 }
+
+// Xóa Đề thi khỏi DanhSachDe, DapAnChuan & đưa thư mục/file trên Drive vào Thùng rác
+export async function deleteExamFromGoogleDrive(gasUrl, examMeta) {
+  if (!gasUrl || !gasUrl.trim()) return null;
+  try {
+    return await postJsonToGasWithTimeout(
+      gasUrl,
+      {
+        action: "DELETE_EXAM_FROM_DRIVE_AND_SHEET",
+        payload: examMeta
+      },
+      30000
+    );
+  } catch (e) {
+    console.warn("Xóa đề thi trên Drive/Sheet:", e);
+    return null;
+  }
+}

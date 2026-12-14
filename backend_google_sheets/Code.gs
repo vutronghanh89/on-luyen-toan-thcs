@@ -8,7 +8,7 @@
 //    bằng file mới, giữ nguyên các trường để trống.
 // =========================================================================
 
-const ROOT_DRIVE_FOLDER_ID = "1VfZjkzlqgpmdVrEOpsheLjICUp8mBn8Y";
+const ROOT_DRIVE_FOLDER_ID = "1iWDXkW5Aynii_n0o2gKdnyGj4K5lUa6T";
 
 function extractDriveFileIdFromUrl(url) {
   if (!url) return "";
@@ -198,31 +198,16 @@ function extractYouTubeIdGas(urlOrId) {
   return m ? m[1] : "";
 }
 
-function enrichExamsFromSheetsIfPresent(ss, exams) {
-  if (!Array.isArray(exams)) return exams || [];
+function buildExamsFromSheets(ss, fallbackExams) {
+  const safeFallback = Array.isArray(fallbackExams) ? fallbackExams : [];
   const sheetDe = ss.getSheetByName("DanhSachDe");
   const sheetDA = ss.getSheetByName("DapAnChuan");
 
-  const deMap = {};
-  if (sheetDe && sheetDe.getLastRow() >= 2) {
-    const lastCol = Math.max(13, sheetDe.getLastColumn());
-    const rows = sheetDe.getRange(2, 1, sheetDe.getLastRow() - 1, lastCol).getDisplayValues();
-    rows.forEach(function(r) {
-      const code = String(r[0] || "").trim();
-      if (code) {
-        deMap[code] = {
-          tenDe: String(r[1] || "").trim(),
-          chuyenDe: String(r[2] || "").trim(),
-          thoiGian: Number(r[4]) || 0,
-          pdfDeDriveId: String(r[5] || "").trim(),
-          pdfDapAnDriveId: String(r[6] || "").trim(),
-          driveFolderUrl: String(r[7] || "").trim(),
-          videoId: extractYouTubeIdGas(r[8]) || String(r[8] || "").trim(),
-          videoDesc: String(r[12] || "").trim()
-        };
-      }
-    });
-  }
+  const fallbackMap = {};
+  safeFallback.forEach(function(ex) {
+    const code = String((ex && (ex.maDe || ex.MaDe)) || "").trim();
+    if (code) fallbackMap[code] = ex;
+  });
 
   const daMap = {};
   if (sheetDA && sheetDA.getLastRow() >= 2) {
@@ -234,6 +219,8 @@ function enrichExamsFromSheetsIfPresent(ss, exams) {
       if (code && qNum > 0) {
         if (!daMap[code]) daMap[code] = {};
         daMap[code][partNum + "_" + qNum] = {
+          part: partNum,
+          num: qNum,
           topic: String(r[4] || "").trim(),
           answerRaw: String(r[5] || "").trim(),
           timestampSec: Number(r[6]) || 0
@@ -242,41 +229,96 @@ function enrichExamsFromSheetsIfPresent(ss, exams) {
     });
   }
 
-  return exams.map(function(ex) {
-    const m = deMap[ex.maDe];
-    const qOverrides = daMap[ex.maDe];
-    const updatedQs = (ex.questions || []).map(function(q) {
-      const ov = qOverrides ? qOverrides[q.part + "_" + q.num] : null;
-      if (!ov) return q;
-      let parsedAns = q.answer;
-      if (ov.answerRaw) {
-        if (q.part === 2 && ov.answerRaw.startsWith("{")) {
-          try { parsedAns = JSON.parse(ov.answerRaw); } catch (e) {}
-        } else {
-          parsedAns = ov.answerRaw;
+  function buildQuestionsForExam(code, existingQuestions) {
+    const qOverrides = daMap[code];
+    const baseQs = Array.isArray(existingQuestions) ? existingQuestions : [];
+    if (qOverrides && Object.keys(qOverrides).length > 0) {
+      const existingByKey = {};
+      baseQs.forEach(function(q) {
+        const p = Number(String(q.part || q.Phan || "").replace(/[^0-9]/g, "")) || 1;
+        const n = Number(q.num || q.CauSo) || 0;
+        if (n > 0) existingByKey[p + "_" + n] = q;
+      });
+      const built = Object.keys(qOverrides).map(function(key) {
+        const ov = qOverrides[key];
+        const prevQ = existingByKey[key] || {};
+        let parsedAns = ov.answerRaw;
+        if (ov.part === 2) {
+          if (ov.answerRaw && ov.answerRaw.indexOf("{") === 0) {
+            try { parsedAns = JSON.parse(ov.answerRaw); } catch (e) {}
+          } else if (prevQ.answer && typeof prevQ.answer === "object") {
+            parsedAns = prevQ.answer;
+          }
         }
-      }
-      return {
-        ...q,
-        topic: ov.topic || q.topic,
-        answer: parsedAns,
-        timestampSec: ov.timestampSec
-      };
+        return {
+          id: "P" + ov.part + "_C" + ov.num,
+          part: ov.part,
+          num: ov.num,
+          topic: ov.topic || prevQ.topic || "",
+          answer: parsedAns,
+          timestampSec: ov.timestampSec
+        };
+      });
+      built.sort(function(a, b) {
+        if (a.part !== b.part) return a.part - b.part;
+        return a.num - b.num;
+      });
+      return built;
+    }
+    return baseQs;
+  }
+
+  if (sheetDe && sheetDe.getLastRow() >= 2) {
+    const lastCol = Math.max(13, sheetDe.getLastColumn());
+    const rows = sheetDe.getRange(2, 1, sheetDe.getLastRow() - 1, lastCol).getDisplayValues();
+    const sheetExams = [];
+    rows.forEach(function(r) {
+      const code = String(r[0] || "").trim();
+      const title = String(r[1] || "").trim();
+      if (!code && !title) return;
+      const prev = fallbackMap[code] || {};
+      const videoId = extractYouTubeIdGas(r[8]) || String(r[8] || "").trim() || prev.videoId || "";
+      const pdfDeUrl = normalizeDrivePreviewUrlGas(String(r[5] || "").trim()) || prev.pdfDeDriveId || "";
+      const pdfDapAnUrl = normalizeDrivePreviewUrlGas(String(r[6] || "").trim()) || prev.pdfDapAnDriveId || pdfDeUrl;
+      const cheDoRaw = String(r[9] || "").trim().toLowerCase();
+      const answerMode = cheDoRaw.indexOf("thủ") !== -1 || cheDoRaw === "manual" ? "manual" : "auto";
+
+      sheetExams.push({
+        maDe: code,
+        tenDe: title || prev.tenDe || "",
+        chuyenDe: String(r[2] || "").trim() || prev.chuyenDe || "Tổng hợp",
+        thoiGian: Number(r[4]) || Number(prev.thoiGian) || 90,
+        ngayTao: String(r[10] || "").trim() || prev.ngayTao || "",
+        trangThai: String(r[11] || "").trim() || prev.trangThai || "Đã tạo xong",
+        answerMode: answerMode,
+        videoId: videoId,
+        videoUrl: videoId ? (prev.videoUrl || "") : "",
+        videoDesc: String(r[12] || "").trim() || prev.videoDesc || "",
+        pdfDeDriveId: pdfDeUrl,
+        pdfDapAnDriveId: pdfDapAnUrl,
+        driveFolderUrl: String(r[7] || "").trim() || prev.driveFolderUrl || "",
+        questions: buildQuestionsForExam(code, prev.questions)
+      });
     });
 
-    if (!m) return { ...ex, questions: updatedQs };
+    if (sheetExams.length > 0) {
+      return sheetExams;
+    }
+  }
+
+  return safeFallback.map(function(ex) {
+    const code = String((ex && (ex.maDe || ex.MaDe)) || "").trim();
     return {
       ...ex,
-      tenDe: m.tenDe || ex.tenDe,
-      chuyenDe: m.chuyenDe || ex.chuyenDe,
-      thoiGian: m.thoiGian || ex.thoiGian,
-      pdfDeDriveId: m.pdfDeDriveId || ex.pdfDeDriveId,
-      pdfDapAnDriveId: m.pdfDapAnDriveId || ex.pdfDapAnDriveId,
-      driveFolderUrl: m.driveFolderUrl || ex.driveFolderUrl,
-      videoId: m.videoId,
-      videoUrl: m.videoId ? (ex.videoUrl || "") : "",
-      videoDesc: m.videoDesc,
-      questions: updatedQs
+      maDe: code,
+      tenDe: ex.tenDe || ex.TenDe || "",
+      chuyenDe: ex.chuyenDe || ex.ChuyenDe || "Tổng hợp",
+      thoiGian: Number(ex.thoiGian || ex.ThoiGianLamBai) || 90,
+      ngayTao: ex.ngayTao || ex.NgayTao || "",
+      pdfDeDriveId: normalizeDrivePreviewUrlGas(ex.pdfDeDriveId || ex.LinkFileDe_Drive || ""),
+      pdfDapAnDriveId: normalizeDrivePreviewUrlGas(ex.pdfDapAnDriveId || ex.LinkFileDapAn_Drive || ex.pdfDeDriveId || ex.LinkFileDe_Drive || ""),
+      driveFolderUrl: ex.driveFolderUrl || ex.ThuMucDrive_URL || "",
+      questions: buildQuestionsForExam(code, ex.questions)
     };
   });
 }
@@ -410,21 +452,30 @@ function readAppStateFromSheet(ss) {
   for (let i = 0; i < values.length; i++) {
     if (values[i][0]) combined += String(values[i][0]);
   }
-  const state = combined ? JSON.parse(combined) : null;
-  if (state) {
-    state.users = readUsersFromSheetIfExists(ss, state.users);
-    state.exams = enrichExamsFromSheetsIfPresent(ss, state.exams);
-    state.topics = readTopicsFromSheetIfExists(ss, state.topics);
-  }
+  const state = combined ? JSON.parse(combined) : {
+    settings: {
+      appTitle: "Ôn luyện vào 10 Toán 9 & KHTN",
+      schoolName: "Trường THCS Chấn Hưng",
+      geminiApiKey: "",
+      gasApiUrl: "",
+      driveRootFolderId: ROOT_DRIVE_FOLDER_ID
+    },
+    users: [],
+    exams: [],
+    lessons: [],
+    topics: [],
+    results: []
+  };
+  state.users = readUsersFromSheetIfExists(ss, state.users);
+  state.exams = buildExamsFromSheets(ss, state.exams);
+  state.topics = readTopicsFromSheetIfExists(ss, state.topics);
   return state;
 }
 
 function writeAppStateToSheet(ss, payload) {
   const sheet = ss.getSheetByName("AppStateJSON") || ss.insertSheet("AppStateJSON");
   const stateToSave = payload ? { ...payload } : {};
-  if (Array.isArray(stateToSave.exams)) {
-    stateToSave.exams = enrichExamsFromSheetsIfPresent(ss, stateToSave.exams);
-  }
+  stateToSave.exams = buildExamsFromSheets(ss, stateToSave.exams);
   const jsonStr = JSON.stringify(stateToSave);
   const chunkSize = 40000;
   const rows = [];
@@ -479,8 +530,18 @@ function doPost(e) {
       const examFolder = rootFolder.createFolder(folderName);
       examFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
 
-      let fileDeInfo = { fileId: "", docxFileId: "", previewUrl: "", viewUrl: "" };
-      let fileDapAnInfo = { fileId: "", docxFileId: "", previewUrl: "", viewUrl: "" };
+      let fileDeInfo = {
+        fileId: extractDriveFileIdFromUrl(payload.pdfDeDriveId || ""),
+        docxFileId: "",
+        previewUrl: normalizeDrivePreviewUrlGas(payload.pdfDeDriveId || ""),
+        viewUrl: ""
+      };
+      let fileDapAnInfo = {
+        fileId: extractDriveFileIdFromUrl(payload.pdfDapAnDriveId || ""),
+        docxFileId: "",
+        previewUrl: normalizeDrivePreviewUrlGas(payload.pdfDapAnDriveId || ""),
+        viewUrl: ""
+      };
 
       if (payload.fileDe && payload.fileDe.base64) {
         fileDeInfo = saveUploadedFileAsPdfOnDrive(payload.fileDe, examFolder, "DeThi_" + maDe);
@@ -488,7 +549,7 @@ function doPost(e) {
 
       if (payload.fileDapAn && payload.fileDapAn.base64) {
         fileDapAnInfo = saveUploadedFileAsPdfOnDrive(payload.fileDapAn, examFolder, "DapAn_" + maDe);
-      } else if (fileDeInfo.fileId) {
+      } else if (!fileDapAnInfo.previewUrl && fileDeInfo.previewUrl) {
         fileDapAnInfo = fileDeInfo;
       }
 
@@ -712,6 +773,44 @@ function doPost(e) {
         trashedCount: trashLog.count,
         trashWarning: trashLog.errors.length > 0 ? trashLog.errors.join("; ") : ""
       })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 1b2. Xóa Đề thi khỏi DanhSachDe, DapAnChuan và đưa thư mục/file trên Drive vào Thùng rác
+    if (action === "DELETE_EXAM_FROM_DRIVE_AND_SHEET") {
+      const maDe = String(payload.maDe || "").trim();
+      const rootFolder = getOrCreateRootFolder(payload.driveRootFolderId || ROOT_DRIVE_FOLDER_ID);
+      const examFolder = findExamFolderByCode(rootFolder, payload.driveFolderUrl, maDe);
+      if (examFolder) {
+        try { examFolder.setTrashed(true); } catch (e) {}
+      } else {
+        const fid1 = extractDriveFileIdFromUrl(payload.pdfDeDriveId);
+        const fid2 = extractDriveFileIdFromUrl(payload.pdfDapAnDriveId);
+        if (fid1) trashDriveFileByIdSafe(fid1, null);
+        if (fid2 && fid2 !== fid1) trashDriveFileByIdSafe(fid2, null);
+      }
+
+      const sheetDe = ss.getSheetByName("DanhSachDe");
+      if (sheetDe && maDe && sheetDe.getLastRow() >= 2) {
+        const ids = sheetDe.getRange(2, 1, sheetDe.getLastRow() - 1, 1).getDisplayValues();
+        for (let i = ids.length - 1; i >= 0; i--) {
+          if (String(ids[i][0]).trim() === maDe) {
+            sheetDe.deleteRow(i + 2);
+          }
+        }
+      }
+
+      const sheetDA = ss.getSheetByName("DapAnChuan");
+      if (sheetDA && maDe && sheetDA.getLastRow() >= 2) {
+        const daIds = sheetDA.getRange(2, 1, sheetDA.getLastRow() - 1, 1).getDisplayValues();
+        for (let i = daIds.length - 1; i >= 0; i--) {
+          if (String(daIds[i][0]).trim() === maDe) {
+            sheetDA.deleteRow(i + 2);
+          }
+        }
+      }
+
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
     }
 
     // 1c. Thêm Chuyên đề mới: Tải tài liệu (.PDF / .DOCX) lên Google Drive & ghi vào tab ChuyenDe
