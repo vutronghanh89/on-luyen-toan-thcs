@@ -502,26 +502,6 @@ export default function App() {
                 </>
               )}
             </button>
-
-            <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1.5">
-              <p className="font-semibold text-slate-600">Tài khoản trải nghiệm nhanh:</p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => { setLoginUsername("admin"); setLoginPassword("123456"); }}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 font-medium"
-                >
-                  Giáo viên: admin / 123456
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setLoginUsername("hocsinh01"); setLoginPassword("123456"); }}
-                  className="px-2.5 py-1.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 hover:bg-sky-100 font-medium"
-                >
-                  Học sinh: hocsinh01 / 123456
-                </button>
-              </div>
-            </div>
           </form>
         </div>
       </div>
