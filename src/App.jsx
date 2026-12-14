@@ -198,13 +198,20 @@ export default function App() {
           )
         };
         if (tickCount % 3 === 0 && next.settings?.gasApiUrl) {
-          syncWithGoogleSheets(
-            next.settings.gasApiUrl,
-            "SAVE_STATE",
-            { ...next, settings: { ...next.settings, geminiApiKey: "" } },
-            15000,
-            { keepalive: true }
-          );
+          const updatedMe = next.users.find((u) => u.id === currentUser.id);
+          if (updatedMe) {
+            syncWithGoogleSheets(
+              next.settings.gasApiUrl,
+              "UPDATE_USER_ACTIVITY",
+              {
+                id: updatedMe.id,
+                username: updatedMe.username,
+                totalTimeMinutes: updatedMe.totalTimeMinutes
+              },
+              15000,
+              true
+            );
+          }
         }
         return next;
       });
@@ -213,13 +220,18 @@ export default function App() {
     const handleVisibilityFlush = () => {
       if (document.visibilityState === "hidden") {
         const latest = appStateRef.current;
-        if (latest?.settings?.gasApiUrl) {
+        const me = latest?.users?.find((u) => u.id === currentUser.id);
+        if (latest?.settings?.gasApiUrl && me) {
           syncWithGoogleSheets(
             latest.settings.gasApiUrl,
-            "SAVE_STATE",
-            { ...latest, settings: { ...latest.settings, geminiApiKey: "" } },
+            "UPDATE_USER_ACTIVITY",
+            {
+              id: me.id,
+              username: me.username,
+              totalTimeMinutes: me.totalTimeMinutes
+            },
             15000,
-            { keepalive: true }
+            true
           );
         }
       }
@@ -244,6 +256,9 @@ export default function App() {
             exams: Array.isArray(res.data.exams)
               ? res.data.exams.map(normalizeExam)
               : prev.exams,
+            lessons: Array.isArray(res.data.lessons) && res.data.lessons.length > 0
+              ? res.data.lessons
+              : prev.lessons,
             settings: { ...prev.settings, ...(res.data.settings || {}), gasApiUrl: prev.settings.gasApiUrl }
           }));
         }
@@ -257,15 +272,24 @@ export default function App() {
     }
   }, []);
 
-  const updateStateAndSync = (updater) => {
+  const updateStateAndSync = (updater, syncMode = "LOCAL_ONLY") => {
     setAppState((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
-      if (next.settings?.gasApiUrl) {
-        const safePayload = {
-          ...next,
-          settings: { ...next.settings, geminiApiKey: "" }
-        };
-        syncWithGoogleSheets(next.settings.gasApiUrl, "SAVE_STATE", safePayload);
+      const gasUrl = next.settings?.gasApiUrl;
+      if (gasUrl && syncMode !== "LOCAL_ONLY") {
+        if (syncMode === "SETTINGS") {
+          syncWithGoogleSheets(gasUrl, "SAVE_SETTINGS", {
+            appTitle: next.settings.appTitle,
+            schoolName: next.settings.schoolName,
+            driveRootFolderId: next.settings.driveRootFolderId
+          });
+        } else if (syncMode === "USERS") {
+          syncWithGoogleSheets(gasUrl, "SYNC_USERS", { users: next.users });
+        } else if (syncMode === "LESSONS") {
+          syncWithGoogleSheets(gasUrl, "SAVE_LESSONS", { lessons: next.lessons });
+        } else if (syncMode === "TOPICS") {
+          syncWithGoogleSheets(gasUrl, "SAVE_TOPICS", { topics: next.topics });
+        }
       }
       return next;
     });
@@ -302,6 +326,9 @@ const handleLogin = async (e) => {
             exams: Array.isArray(res.data.exams)
               ? res.data.exams.map(normalizeExam)
               : appState.exams,
+            lessons: Array.isArray(res.data.lessons) && res.data.lessons.length > 0
+              ? res.data.lessons
+              : appState.lessons,
             settings: {
               ...appState.settings,
               ...(res.data.settings || {}),
@@ -328,7 +355,7 @@ const handleLogin = async (e) => {
       setLoginError("");
       const nowStr = new Date().toLocaleString("vi-VN");
       const nextLoginCount = (Number(u.loginCount) || 0) + 1;
-      updateStateAndSync((prev) => ({
+      setAppState((prev) => ({
         ...prev,
         users: prev.users.map((item) =>
           item.id === u.id
@@ -336,6 +363,14 @@ const handleLogin = async (e) => {
             : item
         )
       }));
+      if (latestState.settings?.gasApiUrl) {
+        syncWithGoogleSheets(latestState.settings.gasApiUrl, "UPDATE_USER_ACTIVITY", {
+          id: u.id,
+          username: u.username,
+          lastLoginAt: nowStr,
+          loginCount: nextLoginCount
+        });
+      }
       setCurrentUser({ ...u, lastLoginAt: nowStr, lastActiveAt: nowStr, loginCount: nextLoginCount });
       setActiveExam(null);
       setSubmittedResult(null);
@@ -346,13 +381,18 @@ const handleLogin = async (e) => {
 
   const handleLogout = () => {
     const latest = appStateRef.current;
-    if (currentUser?.role === "STUDENT" && latest?.settings?.gasApiUrl) {
+    const me = latest?.users?.find((u) => u.id === currentUser?.id);
+    if (currentUser?.role === "STUDENT" && latest?.settings?.gasApiUrl && me) {
       syncWithGoogleSheets(
         latest.settings.gasApiUrl,
-        "SAVE_STATE",
-        { ...latest, settings: { ...latest.settings, geminiApiKey: "" } },
+        "UPDATE_USER_ACTIVITY",
+        {
+          id: me.id,
+          username: me.username,
+          totalTimeMinutes: me.totalTimeMinutes
+        },
         15000,
-        { keepalive: true }
+        true
       );
     }
     setCurrentUser(null);
@@ -482,7 +522,9 @@ const handleLogin = async (e) => {
     const uncountedMinutes = Math.max(0, durationMinutes - sessionActiveMinutesRef.current);
     sessionActiveMinutesRef.current += uncountedMinutes;
 
-    updateStateAndSync((prev) => ({
+    const nextExamsCompleted = (Number(currentUser.examsCompleted) || 0) + 1;
+    const nextTotalTime = (Number(currentUser.totalTimeMinutes) || 0) + uncountedMinutes;
+    setAppState((prev) => ({
       ...prev,
       results: [finalResult, ...prev.results],
       users: prev.users.map((u) =>
@@ -496,6 +538,18 @@ const handleLogin = async (e) => {
           : u
       )
     }));
+    if (appState.settings?.gasApiUrl) {
+      syncWithGoogleSheets(appState.settings.gasApiUrl, "SUBMIT_EXAM_RESULT", {
+        result: finalResult,
+        userUpdate: {
+          id: currentUser.id,
+          username: currentUser.username,
+          examsCompleted: nextExamsCompleted,
+          totalTimeMinutes: nextTotalTime,
+          latestScore: finalResult.totalScore
+        }
+      });
+    }
     showToast("Đã nộp bài và lưu kết quả thành công!");
   };
 
@@ -869,7 +923,7 @@ function AdminOverviewTab({ appState, setAppState, updateStateAndSync, showToast
         gasApiUrl: gasUrl.trim(),
         driveRootFolderId: driveRootId.trim()
       }
-    }));
+    }), "SETTINGS");
     showToast("Đã lưu cấu hình API & đồng bộ!");
   };
 
@@ -885,6 +939,7 @@ function AdminOverviewTab({ appState, setAppState, updateStateAndSync, showToast
       setAppState((prev) => ({
         ...res.data,
         exams: Array.isArray(res.data.exams) ? res.data.exams.map(normalizeExam) : prev.exams,
+        lessons: Array.isArray(res.data.lessons) && res.data.lessons.length > 0 ? res.data.lessons : prev.lessons,
         settings: { ...prev.settings, ...(res.data.settings || {}), gasApiUrl: gasUrl.trim(), geminiApiKey: geminiKey.trim() }
       }));
       showToast("Đã tải dữ liệu mới nhất từ Google Sheets về máy!");
@@ -2167,7 +2222,7 @@ function AdminLessonsTab({ appState, updateStateAndSync, showToast, openVideoAt 
       hasFile: Boolean(driveLink.trim()),
       createdAt: new Date().toLocaleDateString("vi-VN")
     };
-    updateStateAndSync((prev) => ({ ...prev, lessons: [newItem, ...prev.lessons] }));
+    updateStateAndSync((prev) => ({ ...prev, lessons: [newItem, ...prev.lessons] }), "LESSONS");
     setTitle("");
     setVideoUrl("");
     setDriveLink("");
@@ -2256,7 +2311,7 @@ function AdminLessonsTab({ appState, updateStateAndSync, showToast, openVideoAt 
                       updateStateAndSync((prev) => ({
                         ...prev,
                         lessons: prev.lessons.filter((x) => x.id !== item.id)
-                      }));
+                      }), "LESSONS");
                       showToast("Đã xóa bài học!");
                     }}
                     className="text-slate-400 hover:text-rose-600 p-1"
@@ -2870,7 +2925,7 @@ function AdminStudentsTab({ appState, setAppState, updateStateAndSync, showToast
         exercisesCompleted: 0,
         examsCompleted: 0
       };
-      updateStateAndSync((prev) => ({ ...prev, users: [...prev.users, newStu] }));
+      updateStateAndSync((prev) => ({ ...prev, users: [...prev.users, newStu] }), "USERS");
       showToast(`Đã thêm học sinh ${newStu.fullName} (Pass: ${newStu.password}) và lưu vào Google Sheets!`);
     }
 
@@ -2883,7 +2938,7 @@ function AdminStudentsTab({ appState, setAppState, updateStateAndSync, showToast
     updateStateAndSync((prev) => ({
       ...prev,
       users: prev.users.map((u) => (u.id === stu.id ? { ...u, status: nextStatus } : u))
-    }));
+    }), "USERS");
     showToast(`Đã chuyển tài khoản "${stu.username}" sang trạng thái ${nextStatus} và đồng bộ Google Sheets!`);
   };
 
@@ -2894,7 +2949,7 @@ function AdminStudentsTab({ appState, setAppState, updateStateAndSync, showToast
     updateStateAndSync((prev) => ({
       ...prev,
       users: prev.users.filter((u) => u.id !== stu.id)
-    }));
+    }), "USERS");
     showToast(`Đã xóa tài khoản "${stu.username}" và cập nhật lên Google Sheets!`);
   };
 

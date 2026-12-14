@@ -113,36 +113,258 @@ function syncUsersSheetFromArray(ss, users, results) {
   dataRange.setValues(rows);
 }
 
+const KET_QUA_HEADERS = [
+  "MaKetQua", "HoTenHocSinh", "Lop", "MaDe", "TenDe",
+  "DiemPhanI", "DiemPhanII", "DiemPhanIII", "TongDiem",
+  "SoCauDung", "TongSoCau", "ThoiGianLamPhut", "ThoiDiemNop",
+  "MaHocSinh", "NhanXetAI", "ChiTietCauHoi"
+];
+
+function serializeResultRow(r) {
+  const totalQ = Number(r.totalQuestions) || ((Number(r.correctCount) || 0) + (Number(r.wrongCount) || 0));
+  let detailsJson = "";
+  if (Array.isArray(r.questionDetails) && r.questionDetails.length > 0) {
+    try {
+      const compact = r.questionDetails.map(function(q) {
+        return {
+          id: q.id,
+          part: q.part,
+          num: q.num,
+          topic: q.topic || "",
+          answer: q.answer,
+          timestampSec: Number(q.timestampSec) || 0,
+          userAnswer: q.userAnswer !== undefined ? q.userAnswer : null,
+          subRightCount: q.subRightCount !== undefined ? q.subRightCount : null,
+          isCorrect: Boolean(q.isCorrect),
+          earned: Number(q.earned) || 0
+        };
+      });
+      detailsJson = JSON.stringify(compact);
+    } catch (e) {
+      detailsJson = "";
+    }
+  }
+  return [
+    r.id || ("KQ_" + new Date().getTime()),
+    r.studentName || "",
+    r.studentClass || "",
+    r.maDe || "",
+    r.tenDe || "",
+    Number(r.scoreP1) || 0,
+    Number(r.scoreP2) || 0,
+    Number(r.scoreP3) || 0,
+    Number(r.totalScore) || 0,
+    Number(r.correctCount) || 0,
+    totalQ,
+    Number(r.durationMinutes) || 0,
+    r.submittedAt || "",
+    r.studentId || "",
+    r.aiFeedback || "",
+    detailsJson
+  ];
+}
+
+function appendResultToSheet(ss, r) {
+  if (!r) return;
+  const sheet = ensureSheetWithHeaders(ss, "KetQuaThi", KET_QUA_HEADERS);
+  sheet.appendRow(serializeResultRow(r));
+}
+
 function syncResultsSheetFromArray(ss, results) {
   if (!Array.isArray(results)) return;
-  const headers = [
-    "MaKetQua", "HoTenHocSinh", "Lop", "MaDe", "TenDe",
-    "DiemPhanI", "DiemPhanII", "DiemPhanIII", "TongDiem",
-    "SoCauDung", "TongSoCau", "ThoiGianLamPhut", "ThoiDiemNop"
+  const sheet = ensureSheetWithHeaders(ss, "KetQuaThi", KET_QUA_HEADERS);
+  const maxRows = Math.max(sheet.getLastRow(), 2);
+  if (maxRows > 1) {
+    sheet.getRange(2, 1, maxRows - 1, KET_QUA_HEADERS.length).clearContent();
+  }
+  if (results.length === 0) return;
+
+  const rows = results.map(serializeResultRow);
+  sheet.getRange(2, 1, rows.length, KET_QUA_HEADERS.length).setValues(rows);
+}
+
+function parseSheetNum(val) {
+  if (typeof val === "number") return val;
+  const s = String(val || "").trim().replace(",", ".");
+  const n = Number(s);
+  return isNaN(n) ? 0 : n;
+}
+
+function readResultsFromSheet(ss, users) {
+  const sheet = ss.getSheetByName("KetQuaThi");
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const numCols = Math.min(16, Math.max(13, sheet.getLastColumn()));
+  const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, numCols).getDisplayValues();
+  const nameToId = {};
+  (users || []).forEach(function(u) {
+    if (u.fullName && u.id) {
+      nameToId[String(u.fullName).trim().toLowerCase()] = u.id;
+    }
+  });
+
+  const parsed = [];
+  for (let i = 0; i < data.length; i++) {
+    const r = data[i];
+    const id = String(r[0] || "").trim();
+    const studentName = String(r[1] || "").trim();
+    const maDe = String(r[3] || "").trim();
+    if (!id && !maDe) continue;
+
+    const correctCount = parseSheetNum(r[9]);
+    const totalQuestions = parseSheetNum(r[10]);
+    const studentId = (numCols >= 14 ? String(r[13] || "").trim() : "") || nameToId[studentName.toLowerCase()] || "";
+    const aiFeedback = numCols >= 15 ? String(r[14] || "") : "";
+    let questionDetails = [];
+    if (numCols >= 16 && r[15]) {
+      try {
+        const qd = JSON.parse(String(r[15]));
+        if (Array.isArray(qd)) questionDetails = qd;
+      } catch (e) {}
+    }
+
+    parsed.push({
+      id: id || ("KQ_ROW_" + (i + 2)),
+      studentId: studentId,
+      studentName: studentName,
+      studentClass: String(r[2] || "").trim(),
+      maDe: maDe,
+      tenDe: String(r[4] || "").trim(),
+      scoreP1: parseSheetNum(r[5]),
+      scoreP2: parseSheetNum(r[6]),
+      scoreP3: parseSheetNum(r[7]),
+      totalScore: parseSheetNum(r[8]),
+      correctCount: correctCount,
+      wrongCount: Math.max(0, totalQuestions - correctCount),
+      totalQuestions: totalQuestions,
+      durationMinutes: parseSheetNum(r[11]),
+      submittedAt: String(r[12] || "").trim(),
+      aiFeedback: aiFeedback,
+      questionDetails: questionDetails
+    });
+  }
+  return parsed.reverse();
+}
+
+function updateUserActivityInSheet(ss, userObj) {
+  if (!userObj) return;
+  const sheet = ss.getSheetByName("TaiKhoanHocSinh");
+  if (!sheet || sheet.getLastRow() < 2) return;
+  const lastRow = sheet.getLastRow();
+  const idsAndUsernames = sheet.getRange(2, 1, lastRow - 1, 2).getDisplayValues();
+  const targetId = String(userObj.id || "").trim();
+  const targetUname = String(userObj.username || "").trim().toLowerCase();
+
+  let foundRow = -1;
+  for (let i = 0; i < idsAndUsernames.length; i++) {
+    const rowId = String(idsAndUsernames[i][0] || "").trim();
+    const rowUname = String(idsAndUsernames[i][1] || "").trim().toLowerCase();
+    if ((targetId && rowId === targetId) || (targetUname && rowUname === targetUname)) {
+      foundRow = i + 2;
+      break;
+    }
+  }
+  if (foundRow < 0) return;
+
+  if (userObj.lastLoginAt) {
+    sheet.getRange(foundRow, 12).setValue(userObj.lastLoginAt);
+  }
+  if (userObj.examsCompleted !== undefined) {
+    const curExams = Number(sheet.getRange(foundRow, 13).getValue()) || 0;
+    sheet.getRange(foundRow, 13).setValue(Math.max(curExams, Number(userObj.examsCompleted) || 0));
+  }
+  if (userObj.totalTimeMinutes !== undefined) {
+    const curTime = Number(sheet.getRange(foundRow, 14).getValue()) || 0;
+    sheet.getRange(foundRow, 14).setValue(Math.max(curTime, Number(userObj.totalTimeMinutes) || 0));
+  }
+  if (userObj.loginCount !== undefined) {
+    const curLogins = Number(sheet.getRange(foundRow, 15).getValue()) || 0;
+    sheet.getRange(foundRow, 15).setValue(Math.max(curLogins, Number(userObj.loginCount) || 0));
+  }
+  if (userObj.latestScore !== undefined && userObj.latestScore !== null && userObj.latestScore !== "") {
+    const curBest = Number(sheet.getRange(foundRow, 16).getValue());
+    const newScore = Number(userObj.latestScore) || 0;
+    if (isNaN(curBest) || newScore > curBest) {
+      sheet.getRange(foundRow, 16).setValue(newScore);
+    }
+  }
+}
+
+function readSettingsFromSheet(ss) {
+  const defaults = {
+    appTitle: "Ôn luyện vào 10 Toán 9 & KHTN",
+    schoolName: "Trường THCS Chấn Hưng",
+    geminiApiKey: "",
+    gasApiUrl: "",
+    driveRootFolderId: ROOT_DRIVE_FOLDER_ID
+  };
+  const sheet = ss.getSheetByName("CauHinh");
+  if (!sheet || sheet.getLastRow() < 2) return defaults;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getDisplayValues();
+  rows.forEach(function(r) {
+    const k = String(r[0] || "").trim();
+    const v = String(r[1] || "").trim();
+    if (k && v && k !== "geminiApiKey") {
+      defaults[k] = v;
+    }
+  });
+  return defaults;
+}
+
+function syncSettingsToSheet(ss, settings) {
+  if (!settings || typeof settings !== "object") return;
+  const sheet = ensureSheetWithHeaders(ss, "CauHinh", ["Key", "Value"]);
+  const maxRows = Math.max(sheet.getLastRow(), 2);
+  if (maxRows > 1) {
+    sheet.getRange(2, 1, maxRows - 1, 2).clearContent();
+  }
+  const pairs = [
+    ["appTitle", settings.appTitle || "Ôn luyện vào 10 Toán 9 & KHTN"],
+    ["schoolName", settings.schoolName || "Trường THCS Chấn Hưng"],
+    ["driveRootFolderId", settings.driveRootFolderId || ROOT_DRIVE_FOLDER_ID]
   ];
-  const sheet = ensureSheetWithHeaders(ss, "KetQuaThi", headers);
+  sheet.getRange(2, 1, pairs.length, 2).setValues(pairs);
+}
+
+function readLessonsFromSheet(ss) {
+  const sheet = ss.getSheetByName("BaiHoc");
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getDisplayValues();
+  const parsed = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const title = String(r[1] || "").trim();
+    if (!title) continue;
+    const driveLink = normalizeDrivePreviewUrlGas(String(r[3] || "").trim());
+    parsed.push({
+      id: String(r[0] || "").trim() || ("BH_" + (i + 1)),
+      title: title,
+      videoUrl: String(r[2] || "").trim(),
+      driveLink: driveLink,
+      hasFile: String(r[4] || "").toLowerCase() === "true" || Boolean(driveLink),
+      createdAt: String(r[5] || "").trim()
+    });
+  }
+  return parsed;
+}
+
+function syncLessonsToSheet(ss, lessons) {
+  if (!Array.isArray(lessons)) return;
+  const headers = ["MaBH", "TieuDe", "LinkVideo_Youtube", "LinkTaiLieu_Drive", "HasFile", "NgayTao"];
+  const sheet = ensureSheetWithHeaders(ss, "BaiHoc", headers);
   const maxRows = Math.max(sheet.getLastRow(), 2);
   if (maxRows > 1) {
     sheet.getRange(2, 1, maxRows - 1, headers.length).clearContent();
   }
-  if (results.length === 0) return;
-
-  const rows = results.map(function(r) {
-    const totalQ = Number(r.totalQuestions) || ((Number(r.correctCount) || 0) + (Number(r.wrongCount) || 0));
+  if (lessons.length === 0) return;
+  const rows = lessons.map(function(l, idx) {
+    const driveUrl = normalizeDrivePreviewUrlGas(l.driveLink || "");
     return [
-      r.id || "",
-      r.studentName || "",
-      r.studentClass || "",
-      r.maDe || "",
-      r.tenDe || "",
-      Number(r.scoreP1) || 0,
-      Number(r.scoreP2) || 0,
-      Number(r.scoreP3) || 0,
-      Number(r.totalScore) || 0,
-      Number(r.correctCount) || 0,
-      totalQ,
-      Number(r.durationMinutes) || 0,
-      r.submittedAt || ""
+      l.id || ("BH_" + (idx + 1)),
+      l.title || "",
+      l.videoUrl || "",
+      driveUrl,
+      Boolean(l.hasFile || driveUrl) ? "TRUE" : "FALSE",
+      l.createdAt || new Date().toLocaleDateString("vi-VN")
     ];
   });
   sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
@@ -445,56 +667,36 @@ function readTopicsFromSheetIfExists(ss, fallbackTopics) {
 }
 
 function readAppStateFromSheet(ss) {
-  const sheet = ss.getSheetByName("AppStateJSON") || ss.insertSheet("AppStateJSON");
-  const lastRow = Math.max(1, sheet.getLastRow());
-  const values = sheet.getRange(1, 1, lastRow, 1).getValues();
-  let combined = "";
-  for (let i = 0; i < values.length; i++) {
-    if (values[i][0]) combined += String(values[i][0]);
-  }
-  const state = combined ? JSON.parse(combined) : {
-    settings: {
-      appTitle: "Ôn luyện vào 10 Toán 9 & KHTN",
-      schoolName: "Trường THCS Chấn Hưng",
-      geminiApiKey: "",
-      gasApiUrl: "",
-      driveRootFolderId: ROOT_DRIVE_FOLDER_ID
-    },
-    users: [],
-    exams: [],
-    lessons: [],
-    topics: [],
-    results: []
+  const settings = readSettingsFromSheet(ss);
+  const users = readUsersFromSheetIfExists(ss, []);
+  const exams = buildExamsFromSheets(ss, []);
+  const topics = readTopicsFromSheetIfExists(ss, []);
+  const lessons = readLessonsFromSheet(ss);
+  const results = readResultsFromSheet(ss, users);
+
+  return {
+    settings: settings,
+    users: users,
+    exams: exams,
+    lessons: lessons,
+    topics: topics,
+    results: results
   };
-  state.users = readUsersFromSheetIfExists(ss, state.users);
-  state.exams = buildExamsFromSheets(ss, state.exams);
-  state.topics = readTopicsFromSheetIfExists(ss, state.topics);
-  return state;
 }
 
 function writeAppStateToSheet(ss, payload) {
-  const sheet = ss.getSheetByName("AppStateJSON") || ss.insertSheet("AppStateJSON");
-  const stateToSave = payload ? { ...payload } : {};
-  stateToSave.exams = buildExamsFromSheets(ss, stateToSave.exams);
-  const jsonStr = JSON.stringify(stateToSave);
-  const chunkSize = 40000;
-  const rows = [];
-  for (let i = 0; i < jsonStr.length; i += chunkSize) {
-    rows.push([jsonStr.substring(i, i + chunkSize)]);
+  if (!payload || typeof payload !== "object") return;
+  if (payload.settings) {
+    syncSettingsToSheet(ss, payload.settings);
   }
-  sheet.getRange("A1:A50").clearContent();
-  if (rows.length > 0) {
-    sheet.getRange(1, 1, rows.length, 1).setValues(rows);
+  if (Array.isArray(payload.users)) {
+    const existingResults = readResultsFromSheet(ss, payload.users);
+    syncUsersSheetFromArray(ss, payload.users, existingResults.length > 0 ? existingResults : payload.results);
   }
-  sheet.getRange("B1").setValue("Cập nhật lần cuối: " + new Date().toLocaleString("vi-VN"));
-
-  if (payload && Array.isArray(payload.users)) {
-    syncUsersSheetFromArray(ss, payload.users, payload.results);
+  if (Array.isArray(payload.lessons)) {
+    syncLessonsToSheet(ss, payload.lessons);
   }
-  if (payload && Array.isArray(payload.results)) {
-    syncResultsSheetFromArray(ss, payload.results);
-  }
-  if (payload && Array.isArray(payload.topics)) {
+  if (Array.isArray(payload.topics)) {
     syncTopicsSheetFromArray(ss, payload.topics);
   }
 }
@@ -994,7 +1196,56 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 3. Lưu toàn bộ trạng thái ứng dụng (Học sinh, Điểm thi, Đề thi, Bài học) vào Sheet AppStateJSON
+    // 3a. Cập nhật hoạt động / đăng nhập của 1 học sinh (ghi đúng 1 dòng trong TaiKhoanHocSinh)
+    if (action === "UPDATE_USER_ACTIVITY") {
+      updateUserActivityInSheet(ss, payload);
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 3b. Nộp bài thi: Chỉ nối thêm 1 dòng vào KetQuaThi & cập nhật 1 dòng học sinh trong TaiKhoanHocSinh
+    if (action === "SUBMIT_EXAM_RESULT") {
+      if (payload.result) {
+        appendResultToSheet(ss, payload.result);
+      }
+      if (payload.userUpdate) {
+        updateUserActivityInSheet(ss, payload.userUpdate);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 3c. Lưu cấu hình hệ thống vào tab CauHinh
+    if (action === "SAVE_SETTINGS") {
+      syncSettingsToSheet(ss, payload);
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 3d. Đồng bộ danh sách tài khoản học sinh vào tab TaiKhoanHocSinh
+    if (action === "SYNC_USERS") {
+      const usersList = Array.isArray(payload.users) ? payload.users : [];
+      const existingResults = readResultsFromSheet(ss, usersList);
+      syncUsersSheetFromArray(ss, usersList, existingResults);
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 3e. Đồng bộ danh sách bài học vào tab BaiHoc
+    if (action === "SAVE_LESSONS") {
+      syncLessonsToSheet(ss, Array.isArray(payload.lessons) ? payload.lessons : []);
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 3f. Đồng bộ danh sách chuyên đề vào tab ChuyenDe
+    if (action === "SAVE_TOPICS") {
+      syncTopicsSheetFromArray(ss, Array.isArray(payload.topics) ? payload.topics : []);
+      return ContentService.createTextOutput(JSON.stringify({ success: true }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 3. Lưu tương thích ngược (không dùng AppStateJSON)
     if (action === "SAVE_STATE") {
       writeAppStateToSheet(ss, payload);
       return ContentService.createTextOutput(JSON.stringify({ success: true }))
