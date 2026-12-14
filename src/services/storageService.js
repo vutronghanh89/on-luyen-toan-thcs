@@ -68,7 +68,7 @@ async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000, keep
     return data;
   } catch (err) {
     if (err.name === "AbortError") {
-      throw new Error("Kết nối tới Google Drive / Sheets quá thời gian chờ (55 giây). Vui lòng thử lại!");
+      throw new Error("Kết nối tới Google Drive / Sheets quá thời gian chờ (120 giây). Vui lòng thử lại!");
     }
     throw err;
   } finally {
@@ -126,7 +126,7 @@ export async function uploadExamFilesToGoogleDrive(gasUrl, examMeta, fileDeObj, 
         fileDapAn: fileDapAnPayload
       }
     },
-    60000
+    120000
   );
 
   if (!data || !data.success) {
@@ -169,7 +169,7 @@ export async function updateExamFilesInGoogleDrive(gasUrl, examMeta, fileDeObj, 
         fileDapAn: fileDapAnPayload
       }
     },
-    60000
+    120000
   );
 
   if (!data || !data.success) {
@@ -202,7 +202,7 @@ export async function uploadTopicFileToGoogleDrive(gasUrl, topicMeta, fileTaiLie
         fileTaiLieu: filePayload
       }
     },
-    60000
+    120000
   );
 
   if (!data || !data.success) {
@@ -235,7 +235,7 @@ export async function updateTopicInGoogleDrive(gasUrl, topicMeta, fileTaiLieuObj
         fileTaiLieu: filePayload
       }
     },
-    60000
+    120000
   );
 
   if (!data || !data.success) {

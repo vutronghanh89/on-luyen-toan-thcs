@@ -1073,6 +1073,8 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
   const [answerMode, setAnswerMode] = useState("auto");
   const [isReadingAI, setIsReadingAI] = useState(false);
   const [isUploadingDrive, setIsUploadingDrive] = useState(false);
+  const [hasExtractedAI, setHasExtractedAI] = useState(false);
+  const [saveExamError, setSaveExamError] = useState("");
 
   const [videoUrl, setVideoUrl] = useState("");
   const [videoDesc, setVideoDesc] = useState("");
@@ -1403,14 +1405,18 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
       setCountP2(parsed.part2.length);
       setCountP3(parsed.part3.length);
       setQuestions(newList);
+      setHasExtractedAI(true);
+      setSaveExamError("");
       setIsReadingAI(false);
       if (!silent) {
         showToast(`Gemini AI đã đọc xong ${newList.length} câu đáp án! Thầy kiểm tra lại bên dưới nhé.`);
       }
       return newList;
     } catch (err) {
+      const msg = err.message || "Lỗi đọc đáp án bằng Gemini AI";
       setIsReadingAI(false);
-      showToast(err.message || "Lỗi đọc đáp án bằng Gemini AI", "error");
+      setSaveExamError(msg);
+      showToast(msg, "error");
       return null;
     }
   };
@@ -1437,7 +1443,9 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
   // 3. Lưu đề: Tự đọc AI nếu đang chọn chế độ tự động -> Upload lên Google Drive -> Ghi link & đáp án vào Google Sheet
   const handleSaveExam = async (e) => {
     e.preventDefault();
+    setSaveExamError("");
     if (!tenDe.trim()) {
+      setSaveExamError("Vui lòng nhập tên đề thi!");
       showToast("Vui lòng nhập tên đề thi!", "error");
       return;
     }
@@ -1451,7 +1459,7 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
     }
 
     // Nếu giáo viên chọn "Tạo đáp án tự động" và có đính kèm file đáp án nhưng chưa bấm đọc trước
-    if (answerMode === "auto" && fileDapAnObj) {
+    if (answerMode === "auto" && fileDapAnObj && !hasExtractedAI) {
       const extracted = await handleExtractAnswersAI(true);
       if (extracted && extracted.length > 0) {
         finalQuestions = extracted;
@@ -1498,6 +1506,7 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
           showToast("Đã đồng bộ đề thi & đáp án chuẩn lên Google Drive và Google Sheet!");
         } catch (err) {
           setIsUploadingDrive(false);
+          setSaveExamError(err.message || "Lỗi tải đề lên Google Drive & Sheet!");
           showToast(err.message, "error");
           return;
         }
@@ -1527,6 +1536,8 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
     }));
 
     setShowCreator(false);
+    setHasExtractedAI(false);
+    setSaveExamError("");
     setTenDe("");
     setFileDeObj(null);
     setFileDapAnObj(null);
@@ -1619,7 +1630,11 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
                 <input
                   type="file"
                   accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,application/pdf,image/*"
-                  onChange={(e) => setFileDapAnObj(e.target.files?.[0] || null)}
+                  onChange={(e) => {
+                    setFileDapAnObj(e.target.files?.[0] || null);
+                    setHasExtractedAI(false);
+                    setSaveExamError("");
+                  }}
                   className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-100 file:text-emerald-800 hover:file:bg-emerald-200"
                 />
                 {fileDapAnObj && (
@@ -1849,6 +1864,13 @@ function AdminExamsTab({ appState, updateStateAndSync, showToast, openVideoAt })
               className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono"
             />
           </div>
+
+          {saveExamError && (
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{saveExamError}</span>
+            </div>
+          )}
 
           <div className="flex justify-end gap-3 pt-2">
             <button
