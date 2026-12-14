@@ -1,8 +1,8 @@
 // Dữ liệu khởi tạo chuẩn hóa từ hệ thống Google Sheets (Trường THCS Chấn Hưng)
 export const INITIAL_DATA = {
   settings: {
-    appTitle: "Ôn luyện vào 10 Toán 9 & KHTN",
-    schoolName: "Trường THCS Chấn Hưng",
+    appTitle: "Ôn luyện vào 10 Toán 9",
+    schoolName: "Trường THCS",
     geminiApiKey: "", // Giáo viên nhập trực tiếp trong mục Tổng quan & API trên web
     gasApiUrl: "https://script.google.com/macros/s/AKfycbwbV3B3wwsPI7ifBWVcN5aQX2qM4W4TdqLBWssOWV-cghvaTY3tU273RUw4_nGR_CPx/exec",
     driveRootFolderId: "1iWDXkW5Aynii_n0o2gKdnyGj4K5lUa6T"
