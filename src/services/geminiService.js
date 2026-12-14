@@ -1,5 +1,5 @@
 // Dịch vụ kết nối trực tiếp Gemini API (hỗ trợ đọc trực tiếp PDF / Ảnh bảng đáp án + tách Timestamp + Nhận xét)
-const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-flash-latest"];
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-flash-latest"];
 
 export function extractYouTubeId(urlOrId) {
   if (!urlOrId) return "";
