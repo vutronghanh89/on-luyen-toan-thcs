@@ -468,7 +468,7 @@ export default function App() {
                 required
                 value={loginUsername}
                 onChange={(e) => setLoginUsername(e.target.value)}
-                placeholder="Nhập tên tài khoản (VD: admin hoặc hocsinh01)"
+                placeholder="Nhập tên tài khoản"
                 className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 outline-none transition"
               />
             </div>
