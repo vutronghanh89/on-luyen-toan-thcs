@@ -77,26 +77,17 @@ async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000, keep
 }
 
 // Đồng bộ trạng thái với Google Sheets qua Google Apps Script Web App
-export async function syncWithGoogleSheets(gasApiUrl) {
-  if (!gasApiUrl) return null;
+export async function syncWithGoogleSheets(gasUrl, action = "GET_STATE", payload = null, timeoutMs = 15000, keepalive = false) {
+  if (!gasUrl || !gasUrl.trim()) return null;
   try {
-    const separator = gasApiUrl.includes('?') ? '&' : '?';
-    const url = `${gasApiUrl}${separator}action=GET_STATE&t=${Date.now()}`;
-    const response = await fetch(url, {
-      method: 'GET',
-      cache: 'no-store'
-    });
-    if (!response.ok) return null;
-    const result = await response.json();
-    if (result && result.status === 'success' && result.data) {
-      return result.data;
-    }
-    if (result && (result.users || result.exams)) {
-      return result;
-    }
-    return null;
+    return await postJsonToGasWithTimeout(
+      gasUrl,
+      { action, payload },
+      timeoutMs,
+      keepalive
+    );
   } catch (error) {
-    console.error('Lỗi đồng bộ Google Sheets:', error);
+    console.warn("Lỗi đồng bộ Google Sheets:", error);
     return null;
   }
 }
