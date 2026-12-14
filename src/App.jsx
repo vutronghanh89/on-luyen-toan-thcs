@@ -220,19 +220,14 @@ export default function App() {
   }, [activeExam, timeLeftSec, submittedResult]);
 
   // Xử lý đăng nhập nhanh: tận dụng dữ liệu vừa tải lúc mở trang, tránh gọi trùng lặp gây chờ lâu
-  const handleLogin = async (e) => {
+const handleLogin = async (e) => {
     e.preventDefault();
     if (isLoggingIn) return;
     setIsLoggingIn(true);
     try {
       let latestState = appState;
       if (appState.settings.gasApiUrl) {
-        let res = null;
-        if (initialSyncPromiseRef.current) {
-          res = await initialSyncPromiseRef.current;
-        } else if (Date.now() - lastSyncAtRef.current > 15000) {
-          res = await syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE", null, 5000);
-        }
+        const res = await syncWithGoogleSheets(appState.settings.gasApiUrl, "GET_STATE", null, 5000);
         if (res && res.success && res.data) {
           lastSyncAtRef.current = Date.now();
           latestState = {
@@ -253,8 +248,10 @@ export default function App() {
         }
       }
 
-      const u = latestState.users.find(
-        (item) => item.username.trim().toLowerCase() === loginUsername.trim().toLowerCase() && item.password === loginPassword
+      const u = (latestState.users || []).find(
+        (item) =>
+          String(item.username || "").trim().toLowerCase() === loginUsername.trim().toLowerCase() &&
+          String(item.password ?? "") === String(loginPassword)
       );
       if (!u) {
         setLoginError("Sai tên đăng nhập hoặc mật khẩu!");
