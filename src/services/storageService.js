@@ -77,28 +77,26 @@ async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000, keep
 }
 
 // Đồng bộ trạng thái với Google Sheets qua Google Apps Script Web App
-export async function syncWithGoogleSheets(gasUrl, action, payload = null, timeoutMs = 6000, options = {}) {
-  if (!gasUrl || !gasUrl.trim()) return null;
-  const cleanUrl = gasUrl.trim();
+export async function syncWithGoogleSheets(gasApiUrl) {
+  if (!gasApiUrl) return null;
   try {
-    if (action === "GET_STATE") {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const sep = cleanUrl.includes("?") ? "&" : "?";
-        const res = await fetch(`${cleanUrl}${sep}action=GET_STATE&t=${Date.now()}`, {
-          method: "GET",
-          cache: "no-store",
-          signal: controller.signal
-        });
-        return await res.json();
-      } finally {
-        clearTimeout(timer);
-      }
+    const separator = gasApiUrl.includes('?') ? '&' : '?';
+    const url = `${gasApiUrl}${separator}action=GET_STATE&t=${Date.now()}`;
+    const response = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store'
+    });
+    if (!response.ok) return null;
+    const result = await response.json();
+    if (result && result.status === 'success' && result.data) {
+      return result.data;
     }
-    return await postJsonToGasWithTimeout(cleanUrl, { action, payload }, 45000, Boolean(options?.keepalive));
-  } catch (e) {
-    console.warn("Đồng bộ Google Sheets:", e);
+    if (result && (result.users || result.exams)) {
+      return result;
+    }
+    return null;
+  } catch (error) {
+    console.error('Lỗi đồng bộ Google Sheets:', error);
     return null;
   }
 }
