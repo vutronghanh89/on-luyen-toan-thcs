@@ -345,7 +345,11 @@ const handleLogin = async (e) => {
           String(item.password ?? "") === String(loginPassword)
       );
       if (!u) {
-        setLoginError("Sai tên đăng nhập hoặc mật khẩu!");
+        if (!latestState.users || latestState.users.length === 0) {
+          setLoginError("Không thể tải danh sách tài khoản từ Google Sheets. Vui lòng tải lại trang hoặc kiểm tra cấu hình Apps Script!");
+        } else {
+          setLoginError("Sai tên đăng nhập hoặc mật khẩu!");
+        }
         return;
       }
       if (u.status !== "Hoạt động") {
@@ -581,6 +585,8 @@ const handleLogin = async (e) => {
               <input
                 type="text"
                 required
+                autoCapitalize="none"
+                autoCorrect="off"
                 value={loginUsername}
                 onChange={(e) => setLoginUsername(e.target.value)}
                 placeholder="Nhập tên tài khoản"
