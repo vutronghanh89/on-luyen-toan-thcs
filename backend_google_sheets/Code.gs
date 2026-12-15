@@ -745,14 +745,24 @@ function doPost(e) {
         viewUrl: ""
       };
 
-      if (payload.fileDe && payload.fileDe.base64) {
-        fileDeInfo = saveUploadedFileAsPdfOnDrive(payload.fileDe, examFolder, "DeThi_" + maDe);
+      try {
+        if (payload.fileDe && payload.fileDe.base64) {
+          fileDeInfo = saveUploadedFileAsPdfOnDrive(payload.fileDe, examFolder, "DeThi_" + maDe);
+        }
+      } catch (errDe) {
+        try { examFolder.setTrashed(true); } catch (e) {}
+        throw new Error("Lỗi lưu tệp Đề thi lên Google Drive: " + errDe.message);
       }
 
-      if (payload.fileDapAn && payload.fileDapAn.base64) {
-        fileDapAnInfo = saveUploadedFileAsPdfOnDrive(payload.fileDapAn, examFolder, "DapAn_" + maDe);
-      } else if (!fileDapAnInfo.previewUrl && fileDeInfo.previewUrl) {
-        fileDapAnInfo = fileDeInfo;
+      try {
+        if (payload.fileDapAn && payload.fileDapAn.base64) {
+          fileDapAnInfo = saveUploadedFileAsPdfOnDrive(payload.fileDapAn, examFolder, "DapAn_" + maDe);
+        } else if (!fileDapAnInfo.previewUrl && fileDeInfo.previewUrl) {
+          fileDapAnInfo = fileDeInfo;
+        }
+      } catch (errDa) {
+        try { examFolder.setTrashed(true); } catch (e) {}
+        throw new Error("Lỗi lưu tệp Đáp án lên Google Drive: " + errDa.message);
       }
 
       const sheetDe = ensureSheetWithHeaders(ss, "DanhSachDe", [
@@ -1307,18 +1317,20 @@ function ensureSheetWithHeaders(ss, sheetName, headers) {
 
 // Lưu file lên Drive: Nếu là PDF giữ nguyên; nếu là DOCX tự động chuyển sang PDF để hiển thị sắc nét
 function saveUploadedFileAsPdfOnDrive(fileObj, targetFolder, defaultPrefix) {
+  if (!fileObj || !fileObj.base64) {
+    throw new Error("Dữ liệu tệp tải lên bị trống.");
+  }
   const bytes = Utilities.base64Decode(fileObj.base64);
   const origName = fileObj.name || (defaultPrefix + ".pdf");
   const mime = fileObj.mimeType || "application/pdf";
 
-  if (origName.toLowerCase().endsWith(".docx") || mime.includes("wordprocessingml")) {
-    const docxBlob = Utilities.newBlob(bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", origName);
+  if (origName.toLowerCase().endsWith(".docx") || mime.indexOf("wordprocessingml") !== -1) {
+    const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const docxBlob = Utilities.newBlob(bytes, docxMime, origName);
     const docxFile = targetFolder.createFile(docxBlob);
 
-    const pdfBase64 = convertDocxBase64ToPdfBase64(fileObj.base64, origName);
-    const pdfBytes = Utilities.base64Decode(pdfBase64);
     const pdfName = origName.replace(/\.docx$/i, ".pdf");
-    const pdfBlob = Utilities.newBlob(pdfBytes, "application/pdf", pdfName);
+    const pdfBlob = convertDocxBlobToPdfBlob(docxBlob, pdfName);
     const pdfFile = targetFolder.createFile(pdfBlob);
     pdfFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     const id = pdfFile.getId();
@@ -1342,11 +1354,8 @@ function saveUploadedFileAsPdfOnDrive(fileObj, targetFolder, defaultPrefix) {
   };
 }
 
-function convertDocxBase64ToPdfBase64(base64Data, fileName) {
-  const decoded = Utilities.base64Decode(base64Data);
+function convertDocxBlobToPdfBlob(docxBlob, pdfFileName) {
   const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-  const blob = Utilities.newBlob(decoded, docxMime, fileName);
-
   const url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart";
   const metadata = {
     name: "Temp_" + new Date().getTime(),
@@ -1360,7 +1369,7 @@ function convertDocxBase64ToPdfBase64(base64Data, fileName) {
     "Content-Type: " + docxMime + "\r\n\r\n";
 
   const payload = Utilities.newBlob(bodyHeader).getBytes()
-    .concat(blob.getBytes())
+    .concat(docxBlob.getBytes())
     .concat(Utilities.newBlob("\r\n--" + boundary + "--").getBytes());
 
   const res = UrlFetchApp.fetch(url, {
@@ -1374,10 +1383,21 @@ function convertDocxBase64ToPdfBase64(base64Data, fileName) {
   if (docJson.error) throw new Error("Lỗi chuyển DOCX: " + docJson.error.message);
 
   const tempFile = DriveApp.getFileById(docJson.id);
-  const pdfBlob = tempFile.getAs(MimeType.PDF);
-  const pdfBase64 = Utilities.base64Encode(pdfBlob.getBytes());
-  tempFile.setTrashed(true);
-  return pdfBase64;
+  try {
+    const pdfBlob = tempFile.getAs(MimeType.PDF);
+    if (pdfFileName) pdfBlob.setName(pdfFileName);
+    return pdfBlob;
+  } finally {
+    try { tempFile.setTrashed(true); } catch (e) {}
+  }
+}
+
+function convertDocxBase64ToPdfBase64(base64Data, fileName) {
+  const decoded = Utilities.base64Decode(base64Data);
+  const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const blob = Utilities.newBlob(decoded, docxMime, fileName);
+  const pdfBlob = convertDocxBlobToPdfBlob(blob, (fileName || "DapAn.docx").replace(/\.docx$/i, ".pdf"));
+  return Utilities.base64Encode(pdfBlob.getBytes());
 }
 
 function capQuyenHeThong() {

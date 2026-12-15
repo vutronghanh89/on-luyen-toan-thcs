@@ -68,7 +68,7 @@ async function postJsonToGasWithTimeout(gasUrl, bodyObj, timeoutMs = 55000, keep
     return data;
   } catch (err) {
     if (err.name === "AbortError") {
-      throw new Error("Kết nối tới Google Drive / Sheets quá thời gian chờ (120 giây). Vui lòng thử lại!");
+      throw new Error(`Kết nối tới Google Drive / Sheets quá thời gian chờ (${Math.round(timeoutMs / 1000)} giây). Vui lòng thử lại hoặc kiểm tra dung lượng tệp!`);
     }
     throw err;
   } finally {
@@ -92,29 +92,30 @@ export async function syncWithGoogleSheets(gasUrl, action = "GET_STATE", payload
   }
 }
 
+const MAX_GAS_UPLOAD_BYTES = 18 * 1024 * 1024; // ~18MB (giới hạn an toàn trước khi mã hóa Base64 gửi qua Apps Script)
+
+async function buildFilePayload(fileObj, label) {
+  if (!fileObj) return null;
+  if (fileObj.size > MAX_GAS_UPLOAD_BYTES) {
+    const sizeMb = (fileObj.size / (1024 * 1024)).toFixed(1);
+    throw new Error(`${label} "${fileObj.name}" có dung lượng ${sizeMb} MB (vượt giới hạn 18 MB của Google Apps Script). Vui lòng nén nhẹ tệp PDF hoặc dán link Google Drive trực tiếp!`);
+  }
+  return {
+    name: fileObj.name,
+    mimeType: fileObj.type || "application/pdf",
+    base64: await fileToBase64(fileObj)
+  };
+}
+
 // Tải file Đề & file Đáp án từ Web lên Google Drive thông qua Google Apps Script API
+// Tách gửi tuần tự từng tệp khi có cả file Đề và file Đáp án để tránh quá tải/timeout 30s trên Google Apps Script
 export async function uploadExamFilesToGoogleDrive(gasUrl, examMeta, fileDeObj, fileDapAnObj) {
   if (!gasUrl || !gasUrl.trim()) {
     throw new Error("Chưa cấu hình URL Google Apps Script Web App trong mục 'Tổng quan & API'!");
   }
 
-  let fileDePayload = null;
-  if (fileDeObj) {
-    fileDePayload = {
-      name: fileDeObj.name,
-      mimeType: fileDeObj.type || "application/pdf",
-      base64: await fileToBase64(fileDeObj)
-    };
-  }
-
-  let fileDapAnPayload = null;
-  if (fileDapAnObj) {
-    fileDapAnPayload = {
-      name: fileDapAnObj.name,
-      mimeType: fileDapAnObj.type || "application/pdf",
-      base64: await fileToBase64(fileDapAnObj)
-    };
-  }
+  const fileDePayload = await buildFilePayload(fileDeObj, "Tệp Đề thi");
+  const fileDapAnPayload = await buildFilePayload(fileDapAnObj, "Tệp Đáp án");
 
   const data = await postJsonToGasWithTimeout(
     gasUrl,
@@ -123,7 +124,7 @@ export async function uploadExamFilesToGoogleDrive(gasUrl, examMeta, fileDeObj, 
       payload: {
         ...examMeta,
         fileDe: fileDePayload,
-        fileDapAn: fileDapAnPayload
+        fileDapAn: fileDePayload ? null : fileDapAnPayload
       }
     },
     120000
@@ -132,6 +133,42 @@ export async function uploadExamFilesToGoogleDrive(gasUrl, examMeta, fileDeObj, 
   if (!data || !data.success) {
     throw new Error(data?.error || data?.message || "Lỗi tải file lên Google Drive!");
   }
+
+  if (fileDePayload && fileDapAnPayload) {
+    const step2 = await postJsonToGasWithTimeout(
+      gasUrl,
+      {
+        action: "UPDATE_EXAM_IN_DRIVE_AND_SHEET",
+        payload: {
+          maDe: data.maDe || examMeta.maDe,
+          tenDe: examMeta.tenDe,
+          chuyenDe: examMeta.chuyenDe,
+          thoiGian: examMeta.thoiGian,
+          driveRootFolderId: examMeta.driveRootFolderId,
+          driveFolderUrl: data.folderUrl || "",
+          oldPdfDeDriveId: data.pdfDePreviewUrl || "",
+          oldPdfDapAnDriveId: "",
+          pdfDeDriveId: data.pdfDePreviewUrl || "",
+          pdfDapAnDriveId: "",
+          fileDe: null,
+          fileDapAn: fileDapAnPayload,
+          questions: []
+        }
+      },
+      120000
+    );
+
+    if (!step2 || !step2.success) {
+      throw new Error(step2?.error || step2?.message || "Đã lưu tệp Đề thi nhưng lỗi khi tải tệp Đáp án lên Drive!");
+    }
+
+    return {
+      ...data,
+      pdfDapAnPreviewUrl: step2.pdfDapAnPreviewUrl || data.pdfDapAnPreviewUrl,
+      folderUrl: step2.folderUrl || data.folderUrl
+    };
+  }
+
   return data;
 }
 
