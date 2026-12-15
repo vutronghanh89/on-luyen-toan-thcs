@@ -4,7 +4,7 @@ export const INITIAL_DATA = {
     appTitle: "Ôn luyện vào 10 Toán 9",
     schoolName: "Trường THCS",
     geminiApiKey: "", // Giáo viên nhập trực tiếp trong mục Tổng quan & API trên web
-    gasApiUrl: "https://script.google.com/macros/s/AKfycbwbV3B3wwsPI7ifBWVcN5aQX2qM4W4TdqLBWssOWV-cghvaTY3tU273RUw4_nGR_CPx/exec",
+    gasApiUrl: "https://script.google.com/macros/s/AKfycbw_pd6qyNq051Pa0q2fc2yKOT4Udwb_ZB9zpm8LzOHXR0xklUr7mv7U0i8Z13IVf8C5/exec",
     driveRootFolderId: "1iWDXkW5Aynii_n0o2gKdnyGj4K5lUa6T"
   },
   // Để trống để hệ thống tải 100% tài khoản & mật khẩu bảo mật từ Google Sheets
