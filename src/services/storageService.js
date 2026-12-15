@@ -16,7 +16,9 @@ export function loadAppState() {
       settings: {
         ...INITIAL_DATA.settings,
         ...pSet,
-        gasApiUrl: pSet.gasApiUrl || INITIAL_DATA.settings.gasApiUrl,
+        gasApiUrl: (pSet.gasApiUrl && pSet.gasApiUrl.indexOf("AKfycbwbV3B3wwsPI7ifBWVcN5aQX2qM4W4TdqLBWssOWV-cghvaTY3tU273RUw4_nGR_CPx") === -1)
+          ? pSet.gasApiUrl
+          : INITIAL_DATA.settings.gasApiUrl,
         geminiApiKey: pSet.geminiApiKey || INITIAL_DATA.settings.geminiApiKey,
         driveRootFolderId: pSet.driveRootFolderId || INITIAL_DATA.settings.driveRootFolderId
       },
