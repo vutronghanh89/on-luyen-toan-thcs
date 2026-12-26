@@ -852,12 +852,20 @@ const handleLogin = async (e) => {
                         </p>
                       </div>
 
-                      <button
-                        onClick={() => handleStartExam(exam)}
-                        className="w-full py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold rounded-xl flex items-center justify-center gap-2 transition"
-                      >
-                        <Play className="w-4 h-4" /> Bắt đầu làm bài
-                      </button>
+                      <div className="space-y-2.5">
+                        <button
+                          onClick={() => handleStartExam(exam)}
+                          className="w-full py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold rounded-xl flex items-center justify-center gap-2 transition"
+                        >
+                          <Play className="w-4 h-4" /> Bắt đầu làm bài
+                        </button>
+                        {exam.videoId && (
+                          <div className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                            <Video className="w-3.5 h-3.5 shrink-0" />
+                            <span>Có video giải đề</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
