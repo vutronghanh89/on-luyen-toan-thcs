@@ -107,6 +107,27 @@ function normalizeExam(ex) {
   };
 }
 
+function getExamSortTime(exam) {
+  if (!exam) return 0;
+  const idDigits = String(exam.maDe || "").replace(/\D/g, "");
+  if (idDigits.length >= 10) {
+    const ts = Number(idDigits);
+    if (Number.isFinite(ts) && ts > 0) return ts;
+  }
+  const dateStr = String(exam.ngayTao || "").trim();
+  const fullMatch = dateStr.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (fullMatch) {
+    const [, hh, mm, ss = "0", d, m, y] = fullMatch;
+    return new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss)).getTime();
+  }
+  const dateOnly = dateStr.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (dateOnly) {
+    const [, d, m, y] = dateOnly;
+    return new Date(Number(y), Number(m) - 1, Number(d)).getTime();
+  }
+  return 0;
+}
+
 export default function App() {
   const [appState, setAppState] = useState(() => {
     const s = loadAppState();
@@ -136,6 +157,7 @@ export default function App() {
   // Tab điều hướng
   const [adminTab, setAdminTab] = useState("overview");
   const [studentTab, setStudentTab] = useState("exams");
+  const [examSortMode, setExamSortMode] = useState("newest");
 
   // Modal Video YouTube
   const [videoModal, setVideoModal] = useState({ open: false, title: "", videoId: "", startSec: 0 });
@@ -834,8 +856,63 @@ const handleLogin = async (e) => {
                   </p>
                 </div>
 
-                <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {appState.exams.map((exam) => (
+                {(() => {
+                  const totalExams = appState.exams.length;
+                  const videoExamsCount = appState.exams.filter((e) => Boolean(e.videoId)).length;
+                  const sortedExams = [...appState.exams]
+                    .filter((e) => (examSortMode === "video-only" ? Boolean(e.videoId) : true))
+                    .sort((a, b) => {
+                      const timeDiff = getExamSortTime(b) - getExamSortTime(a);
+                      if (examSortMode === "oldest") return -timeDiff;
+                      if (examSortMode === "video-first") {
+                        const aHas = a.videoId ? 1 : 0;
+                        const bHas = b.videoId ? 1 : 0;
+                        if (bHas !== aHas) return bHas - aHas;
+                      }
+                      return timeDiff;
+                    });
+                  const sortOptions = [
+                    { id: "newest", label: "Mới nhất" },
+                    { id: "video-first", label: "Ưu tiên có video" },
+                    { id: "video-only", label: `Chỉ có video (${videoExamsCount})` },
+                    { id: "oldest", label: "Cũ nhất" }
+                  ];
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-sm">
+                        <div className="text-xs sm:text-sm text-slate-600 font-medium flex items-center gap-2">
+                          <ArrowUpDown className="w-4 h-4 text-teal-600 shrink-0" />
+                          <span>
+                            Hiển thị <strong className="text-slate-900">{sortedExams.length}</strong>/{totalExams} đề
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {sortOptions.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setExamSortMode(opt.id)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                                examSortMode === opt.id
+                                  ? opt.id.startsWith("video")
+                                    ? "bg-rose-600 text-white border-rose-600 shadow-sm"
+                                    : "bg-teal-600 text-white border-teal-600 shadow-sm"
+                                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {sortedExams.length === 0 ? (
+                        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+                          Hiện chưa có đề thi nào gắn video giải đề.
+                        </div>
+                      ) : (
+                        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+                          {sortedExams.map((exam) => (
                     <div key={exam.maDe} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between">
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-3">
@@ -868,7 +945,11 @@ const handleLogin = async (e) => {
                       </div>
                     </div>
                   ))}
-                </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             )}
 
